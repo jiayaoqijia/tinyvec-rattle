@@ -1,0 +1,434 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of `runs`, which moves elements within a slice.
+from RattleGenerated.Prelude use ThisTarget
+mod Runs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_drop, at_set_other, at_take, same_or_not, take_next, written_next
+from Rattle.core.specs.Lemmas.Traits.Clone use length-clones
+use Rattle.tinyvec.crate.needs {𝓁} as needs
+from Rattle.tinyvec.crate.proofs.Parts use
+    all_joined, all_one, back_at, back_of, freed_one, front_of, in_front, inserted, last_back, next_is,
+    popped, put_back,
+    removed, reset_next, swapped, swapped_last, take_twice, write_next
+from native.List use drop, drop-drop, get_elem?, length, lengths, set, take, take-append-drop
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A list that was cut twice, of which only the part in the middle has changed.
+joined : {A : Type 0} {new outer rest inner_front inner front turned back : List A}
+    → new ≡ outer ++ rest → outer ≡ inner_front ++ inner
+    → inner_front ≡ front → inner ≡ turned → rest ≡ back
+    → new ≡ (front ++ turned) ++ back
+joined {rest = rest} {inner = inner} {front = front} {turned = turned} whole part is_front is_turned is_back =
+    whole
+    ∙ ap (λ it. it ++ rest) (part ∙ ap (λ it. it ++ inner) is_front ∙ ap (λ it. front ++ it) is_turned)
+    ∙ ap (λ it. (front ++ turned) ++ it) is_back
+
+pub runs-push-returns-clause-items : needs.runs-push-returns-clause-items-goal
+runs-push-returns-clause-items _ known =
+    ap (take (known.args.len + 1)) known.end-data
+    ∙ written_next known.args.data.old known.args.len known.args.value known.requires
+
+pub runs-push-returns-clause-spare : needs.runs-push-returns-clause-spare-goal
+runs-push-returns-clause-spare _ known =
+    ap (drop (known.args.len + 1)) known.end-data
+    ∙ put_back known.args.data.old known.args.len known.args.value
+
+pub runs-pop-returns : needs.runs-pop-returns-goal
+runs-pop-returns _ known =
+    in_front known.args.data.old known.args.len (known.args.len - 1) (omega only known.requires)
+      (known.element-data.is ∙ ap (λ it. some it) (sym known.take.ensures.taken))
+
+pub runs-pop-returns-clause-items : needs.runs-pop-returns-clause-items-goal
+runs-pop-returns-clause-items _ known =
+    ap (take (known.args.len - 1)) known.end-data
+    ∙ popped known.args.data.old known.args.len known.borrow-take.new
+
+pub runs-pop-returns-clause-spare : needs.runs-pop-returns-clause-spare-goal
+runs-pop-returns-clause-spare g known =
+    freed_one {is_default = g.T-Default.is_default} known.borrow-take.new known.take.ensures.left (
+      ap (drop (known.args.len - 1)) known.end-data
+      ∙ last_back known.args.data.old known.args.len known.borrow-take.new known.requires.0 known.requires.1)
+
+-- The slice after its middle part was turned, for `insert` and `remove`.
+mod _ {A : Type 0} (list : List A) (cut index : ℕ) {new outer_new rest_new inner_front_new inner_new : List A}
+    {outer rest inner_front turned : List A} where
+  after_turning :
+      new ≡ outer_new ++ rest_new → outer ≡ take cut list → rest ≡ drop cut list → rest_new ≡ rest
+      → outer_new ≡ inner_front_new ++ inner_new → inner_front ≡ take index outer → inner_front_new ≡ inner_front
+      → inner_new ≡ turned
+      → new ≡ (take index (take cut list) ++ turned) ++ drop cut list
+  after_turning whole is_outer is_rest same_rest part is_front same_front is_inner =
+      joined whole part (same_front ∙ is_front ∙ ap (take index) is_outer) is_inner (same_rest ∙ is_rest)
+
+pub runs-insert-returns-clause-items : needs.runs-insert-returns-clause-items-goal
+runs-insert-returns-clause-items _ known =
+    let outer = known.split_at_mut.ensures in
+    let inner = known.split_at_mut-2.ensures in
+    let written = set known.args.data.old known.args.len known.args.value in
+    (inserted known.args.len known.args.index known.args.value known.requires.0 known.requires.1
+      (inner.rest ∙ ap (drop known.args.index) outer.front)
+      (after_turning written (known.args.len + 1) known.args.index
+        (known.end-data ∙ outer.writes_back) outer.front outer.rest known.end-value-2.1.0
+        (known.end-value-2.0 ∙ inner.writes_back) inner.front known.end-value.0
+        (known.end-value.1.0 ∙ known.rotate_right.ensures.value))).0
+
+pub runs-insert-returns-clause-spare : needs.runs-insert-returns-clause-spare-goal
+runs-insert-returns-clause-spare _ known =
+    let outer = known.split_at_mut.ensures in
+    let inner = known.split_at_mut-2.ensures in
+    let written = set known.args.data.old known.args.len known.args.value in
+    (inserted known.args.len known.args.index known.args.value known.requires.0 known.requires.1
+      (inner.rest ∙ ap (drop known.args.index) outer.front)
+      (after_turning written (known.args.len + 1) known.args.index
+        (known.end-data ∙ outer.writes_back) outer.front outer.rest known.end-value-2.1.0
+        (known.end-value-2.0 ∙ inner.writes_back) inner.front known.end-value.0
+        (known.end-value.1.0 ∙ known.rotate_right.ensures.value))).1
+
+pub runs-remove-returns : needs.runs-remove-returns-goal
+runs-remove-returns _ known =
+    in_front known.args.data.old known.args.len known.args.index known.requires.0
+      (known.element-data.is ∙ ap (λ it. some it) (sym known.take-value.ensures.taken))
+
+pub runs-remove-returns-clause-items : needs.runs-remove-returns-clause-items-goal
+runs-remove-returns-clause-items _ known =
+    let outer = known.split_at_mut.ensures in
+    let inner = known.split_at_mut-2.ensures in
+    let left = known.borrow-take.new in
+    let after = removed known.args.len known.args.index left known.requires.0 known.requires.1
+      (inner.rest ∙ ap (drop known.args.index) outer.front)
+      (after_turning (set known.args.data.old known.args.index left) known.args.len known.args.index
+        (known.end-data ∙ outer.writes_back) outer.front outer.rest known.end-value-2.1.0
+        (known.end-value-2.0 ∙ inner.writes_back) inner.front known.end-value.0
+        (known.end-value.1.0 ∙ known.rotate_left.ensures.value)) in
+    after.0
+
+pub runs-remove-returns-clause-spare : needs.runs-remove-returns-clause-spare-goal
+runs-remove-returns-clause-spare g known =
+    let outer = known.split_at_mut.ensures in
+    let inner = known.split_at_mut-2.ensures in
+    let left = known.borrow-take.new in
+    let after = removed known.args.len known.args.index left known.requires.0 known.requires.1
+      (inner.rest ∙ ap (drop known.args.index) outer.front)
+      (after_turning (set known.args.data.old known.args.index left) known.args.len known.args.index
+        (known.end-data ∙ outer.writes_back) outer.front outer.rest known.end-value-2.1.0
+        (known.end-value-2.0 ∙ inner.writes_back) inner.front known.end-value.0
+        (known.end-value.1.0 ∙ known.rotate_left.ensures.value)) in
+    freed_one {is_default = g.T-Default.is_default} left known.take-value.ensures.left after.1
+
+pub runs-swap_remove-returns-then-index-len : needs.runs-swap_remove-returns-then-index-len-goal
+runs-swap_remove-returns-then-index-len _ known =
+    in_front known.args.data.old known.args.len known.args.index known.requires.0
+      (ap (get_elem? known.args.data.old) known.if-index-len.is
+        ∙ known.element-data.is ∙ ap (λ it. some it) (sym known.take-last.ensures.taken))
+
+pub runs-swap_remove-returns-then-index-len-clause-items : needs.runs-swap_remove-returns-then-index-len-clause-items-goal
+runs-swap_remove-returns-then-index-len-clause-items _ known =
+    ap (take (known.args.len - 1)) known.end-data
+    ∙ swapped_last known.args.data.old known.args.len known.args.index known.borrow-take.new
+        known.take-last.result known.if-index-len.is known.requires.1
+
+pub runs-swap_remove-returns-then-index-len-clause-spare : needs.runs-swap_remove-returns-then-index-len-clause-spare-goal
+runs-swap_remove-returns-then-index-len-clause-spare g known =
+    freed_one {is_default = g.T-Default.is_default} known.borrow-take.new known.take-last.ensures.left (
+      ap (drop (known.args.len - 1)) known.end-data
+      ∙ last_back known.args.data.old known.args.len known.borrow-take.new (omega only known.requires.0)
+          known.requires.1)
+
+pub runs-swap_remove-returns : needs.runs-swap_remove-returns-goal
+runs-swap_remove-returns _ known =
+    let list = known.args.data.old in
+    let i = known.args.index in
+    in_front list known.args.len i known.requires.0
+      (sym (at_set_other list (known.args.len - 1) i known.borrow-take.new known.if-index-len.is)
+        ∙ known.element-data-2.is ∙ ap (λ it. some it) (sym known.replace.ensures.value))
+
+pub runs-swap_remove-returns-clause-items : needs.runs-swap_remove-returns-clause-items-goal
+runs-swap_remove-returns-clause-items _ known =
+    let list = known.args.data.old in
+    let i = known.args.index in
+    let left = known.borrow-take.new in
+    let moved = known.borrow-replace.new in
+    let after = swapped list known.args.len i left known.replace.result moved
+      (omega only (known.requires.0, known.if-index-len.is)) known.requires.1
+      (known.element-data.is
+        ∙ ap (λ it. some it) (sym known.take-last.ensures.taken ∙ sym known.replace.ensures.unnamed-2)) in
+    ap (take (known.args.len - 1)) known.end-data ∙ after.0
+
+pub runs-swap_remove-returns-clause-spare : needs.runs-swap_remove-returns-clause-spare-goal
+runs-swap_remove-returns-clause-spare g known =
+    let list = known.args.data.old in
+    let i = known.args.index in
+    let left = known.borrow-take.new in
+    let moved = known.borrow-replace.new in
+    let after = swapped list known.args.len i left known.replace.result moved
+      (omega only (known.requires.0, known.if-index-len.is)) known.requires.1
+      (known.element-data.is
+        ∙ ap (λ it. some it) (sym known.take-last.ensures.taken ∙ sym known.replace.ensures.unnamed-2)) in
+    freed_one {is_default = g.T-Default.is_default} left known.take-last.ensures.left
+      (ap (drop (known.args.len - 1)) known.end-data ∙ after.1)
+
+pub runs-truncate-loop-index-init : needs.runs-truncate-loop-index-init-goal
+runs-truncate-loop-index-init _ known =
+    let list = known.args.data.old in
+    let k = known.args.new_len in
+    ((omega, known.requires.0),
+      ([], omega, (λ _ _ never. absurd (grind only never)),
+        sym (ap (λ it. it ++ drop k list) (append-nil (take k list)) ∙ take-append-drop k list)),
+      λ _ _ low high. absurd (omega only (low, high)))
+
+pub runs-truncate-loop-index-preserved : needs.runs-truncate-loop-index-preserved-goal
+runs-truncate-loop-index-preserved g known =
+    let ((low, high), (freed, size, good, is), gone) = known.loop-index.invariant in
+    let list = known.args.data.old in
+    let i = known.loop-index.index in
+    let new = known.default-data.result in
+    let fits : i < length list = omega only (known.loop-index-test.is, known.requires.1) in
+    let next : i + 1 ≡ known.index.result = omega in
+    ((omega only (low, next), omega only (known.loop-index-test.is, next)),
+      (freed ++ [ new ], grind only (lengths, size, low, next),
+        all_joined {P = g.T-Default.is_default} freed [ new ] good
+          (all_one {P = g.T-Default.is_default} new known.default-data.ensures.value),
+        reset_next list known.args.new_len i new freed low fits size is
+        ∙ ap (λ m. (take known.args.new_len list ++ (freed ++ [ new ])) ++ drop m list) next),
+      λ j value from below found. elim (same_or_not j i) [
+        | inl here ↦ subst g.T-Drop.dropped (some-injective _ _ (sym (
+              sym found
+              ∙ ap (get_elem? list) here
+              ∙ sym (at_drop list i)
+              ∙ sym (ap (λ it. get_elem? it i) is ∙ back_at (take known.args.new_len list ++ freed) (drop i list) i
+                  (grind only (lengths, size, low, fits)))
+              ∙ known.element-data.is))) known.drop-data
+        | inr other ↦ gone j value from (omega only (below, other, next)) found
+      ])
+
+pub runs-truncate-returns-clause-items : needs.runs-truncate-returns-clause-items-goal
+runs-truncate-returns-clause-items _ known =
+    let ((low, high), (freed, size, good, is), gone) = known.loop-index.invariant in
+    let list = known.args.data.old in
+    let k = known.args.new_len in
+    ap (take k) (known.end-data ∙ is ∙ append_assoc (take k list) freed _)
+    ∙ front_of {n = k} refl (grind only (lengths, known.requires))
+    ∙ sym (take_twice list known.args.len k known.requires.0)
+
+pub runs-truncate-returns-clause-spare : needs.runs-truncate-returns-clause-spare-goal
+runs-truncate-returns-clause-spare _ known =
+    let ((low, high), (freed, size, good, is), gone) = known.loop-index.invariant in
+    let list = known.args.data.old in
+    let k = known.args.new_len in
+    let done : known.loop-index.index ≡ known.args.len = omega only (high, known.loop-index-test.is) in
+    (freed, omega only (size, done), good,
+      ap (drop k) (known.end-data ∙ is ∙ append_assoc (take k list) freed _)
+      ∙ back_of {n = k} refl (grind only (lengths, known.requires))
+      ∙ ap (λ m. freed ++ drop m list) done)
+
+pub runs-truncate-returns-clause-drops : needs.runs-truncate-returns-clause-drops-goal
+runs-truncate-returns-clause-drops _ known i x from found =
+    let ((low, high), _, gone) = known.loop-index.invariant in
+    let list = known.args.data.old in
+    let n = known.args.len in
+    let inside : i < n = grind only (at_bound (take n list) i found, lengths) in
+    gone i x from (omega only (inside, known.loop-index-test.is)) (sym (at_take list n i inside) ∙ found)
+
+-- ---- Several elements at once
+
+mod _ {A : Type 0} (n count : ℕ) {slots whole front rest front_new rest_new outer inner_new outer_new new : List A}
+    (split : whole ≡ front_new ++ rest_new) (is_front : front ≡ take n slots) (is_rest : rest ≡ drop n slots)
+    (same_front : front_new ≡ front)
+    (split_rest : rest_new ≡ inner_new ++ outer_new) (is_outer : outer ≡ drop count rest)
+    (same_outer : outer_new ≡ outer) (is_new : inner_new ≡ new)
+    (fits : n + count ≤ length slots) (size : length new ≡ count) where
+  after_filling : whole ≡ (take n slots ++ new) ++ drop count (drop n slots)
+  after_filling =
+      split
+      ∙ ap (λ it. it ++ rest_new) (same_front ∙ is_front)
+      ∙ ap (λ it. take n slots ++ it) (
+          split_rest ∙ ap (λ it. it ++ outer_new) is_new
+          ∙ ap (λ it. new ++ it) (same_outer ∙ is_outer ∙ ap (drop count) is_rest))
+      ∙ sym (append_assoc (take n slots) new _)
+
+  filled : (take (n + count) whole ≡ take n slots ++ new) × (drop (n + count) whole ≡ drop count (drop n slots))
+  filled =
+      let front_size : length (take n slots ++ new) ≡ n + count = grind only (lengths, size, fits) in
+      (front_of after_filling front_size, back_of after_filling front_size)
+
+pub runs-extend-returns-clause-items : needs.runs-extend-returns-clause-items-goal
+runs-extend-returns-clause-items _ known =
+    let outer = known.split_at_mut.ensures in
+    let inner = known.split_at_mut-2.ensures in
+    let made = known.clone_from_slice.ensures.value in
+    let count = known.len.result in
+    let after = filled known.args.len count outer.writes_back outer.front outer.rest known.end-value-2.0
+      (known.end-value-2.1.0 ∙ inner.writes_back) inner.rest known.end-value.1.0 known.end-value.0
+      (omega only (known.requires, known.len.ensures.value))
+      (length-clones _ known.args.items.now _ made ∙ sym known.len.ensures.value) in
+    (known.borrow-clone_from_slice.new, made,
+      ap (λ m. take (known.args.len + m) known.args.data.new) (sym known.len.ensures.value)
+      ∙ ap (take (known.args.len + count)) known.end-data ∙ after.0)
+
+pub runs-extend-returns-clause-spare : needs.runs-extend-returns-clause-spare-goal
+runs-extend-returns-clause-spare _ known =
+    let outer = known.split_at_mut.ensures in
+    let inner = known.split_at_mut-2.ensures in
+    let made = known.clone_from_slice.ensures.value in
+    let count = known.len.result in
+    let after = filled known.args.len count outer.writes_back outer.front outer.rest known.end-value-2.0
+      (known.end-value-2.1.0 ∙ inner.writes_back) inner.rest known.end-value.1.0 known.end-value.0
+      (omega only (known.requires, known.len.ensures.value))
+      (length-clones _ known.args.items.now _ made ∙ sym known.len.ensures.value) in
+    ap (λ m. drop (known.args.len + m) known.args.data.new) (sym known.len.ensures.value)
+    ∙ ap (drop (known.args.len + count)) known.end-data
+    ∙ after.1
+    ∙ ap (λ m. drop m (drop known.args.len known.args.data.old)) known.len.ensures.value
+
+pub runs-exchange-returns-clause-items : needs.runs-exchange-returns-clause-items-goal
+runs-exchange-returns-clause-items _ known =
+    let list = known.args.data.old in
+    let (inside, fits, enough) = known.requires in
+    let outer = known.split_at_mut.ensures in
+    let inner = known.split_at_mut-2.ensures in
+    let whole : known.args.data.new ≡ take known.args.at (take known.args.len list)
+          ++ (take (known.args.len - known.args.at) known.args.other.old ++ drop known.args.len list) =
+      after_turning list known.args.len known.args.at
+      (known.end-data ∙ outer.writes_back) outer.front outer.rest known.end-value-3.1.0
+      (known.end-value-3.0 ∙ inner.writes_back) inner.front known.end-value-2.0
+      (known.end-value-2.1.0 ∙ known.swap_with_slice.ensures.value.0 ∙ known.split_at_mut-3.ensures.front)
+      ∙ append_assoc (take known.args.at (take known.args.len list)) _ (drop known.args.len list) in
+    let size : length (take known.args.at (take known.args.len list)) ≡ known.args.at =
+      grind only (lengths, inside, fits) in
+    front_of whole size
+
+pub runs-exchange-returns-clause-spare : needs.runs-exchange-returns-clause-spare-goal
+runs-exchange-returns-clause-spare _ known =
+    let list = known.args.data.old in
+    let (inside, fits, enough) = known.requires in
+    let outer = known.split_at_mut.ensures in
+    let inner = known.split_at_mut-2.ensures in
+    let whole : known.args.data.new ≡ take known.args.at (take known.args.len list)
+          ++ (take (known.args.len - known.args.at) known.args.other.old ++ drop known.args.len list) =
+      after_turning list known.args.len known.args.at
+      (known.end-data ∙ outer.writes_back) outer.front outer.rest known.end-value-3.1.0
+      (known.end-value-3.0 ∙ inner.writes_back) inner.front known.end-value-2.0
+      (known.end-value-2.1.0 ∙ known.swap_with_slice.ensures.value.0 ∙ known.split_at_mut-3.ensures.front)
+      ∙ append_assoc (take known.args.at (take known.args.len list)) _ (drop known.args.len list) in
+    let size : length (take known.args.at (take known.args.len list)) ≡ known.args.at =
+      grind only (lengths, inside, fits) in
+    back_of whole size
+
+pub runs-exchange-returns-clause-other_items : needs.runs-exchange-returns-clause-other_items-goal
+runs-exchange-returns-clause-other_items _ known =
+    let other = known.split_at_mut-3.ensures in
+    let whole = known.end-other ∙ other.writes_back in
+    let moved : known.split_at_mut-3.result.0.new ≡ drop known.args.at (take known.args.len known.args.data.old) =
+      known.end-value.0 ∙ known.swap_with_slice.ensures.value.1 ∙ known.split_at_mut-2.ensures.rest
+      ∙ ap (drop known.args.at) known.split_at_mut.ensures.front in
+    let size : length known.split_at_mut-3.result.0.new ≡ known.args.len - known.args.at =
+      ap length moved ∙ grind only (lengths, known.requires.1) in
+    front_of whole size ∙ moved
+
+pub runs-exchange-returns-clause-other_spare : needs.runs-exchange-returns-clause-other_spare-goal
+runs-exchange-returns-clause-other_spare _ known =
+    let other = known.split_at_mut-3.ensures in
+    let whole = known.end-other ∙ other.writes_back in
+    let moved : known.split_at_mut-3.result.0.new ≡ drop known.args.at (take known.args.len known.args.data.old) =
+      known.end-value.0 ∙ known.swap_with_slice.ensures.value.1 ∙ known.split_at_mut-2.ensures.rest
+      ∙ ap (drop known.args.at) known.split_at_mut.ensures.front in
+    let size : length known.split_at_mut-3.result.0.new ≡ known.args.len - known.args.at =
+      ap length moved ∙ grind only (lengths, known.requires.1) in
+    back_of whole size ∙ known.end-value.1.0 ∙ other.rest
+
+pub runs-move_out-loop-index-init : needs.runs-move_out-loop-index-init-goal
+runs-move_out-loop-index-init _ known =
+    (omega, ([], refl, (λ _ _ never. absurd (grind only never)), refl), sym (append-nil known.args.target.old))
+
+pub runs-move_out-loop-index-preserved : needs.runs-move_out-loop-index-preserved-goal
+runs-move_out-loop-index-preserved g known =
+    let (low, (freed, size, good, is), moved) = known.loop-index.invariant in
+    let list = known.args.data.old in
+    let i = known.loop-index.index in
+    let left = known.borrow-take.new in
+    let next : i + 1 ≡ known.index.result = omega in
+    let fits : i < length list = omega only (known.loop-index-test.is, known.requires) in
+    let found = next_is list freed i size is known.element-data.is in
+    (omega only (known.loop-index-test.is, next),
+      (freed ++ [ left ], grind only (lengths, size, next),
+        all_joined {P = g.T-Default.is_default} freed [ left ] good
+          (all_one {P = g.T-Default.is_default} left known.take.ensures.left),
+        write_next list freed i left size fits is ∙ ap (λ m. (freed ++ [ left ]) ++ drop m list) next),
+      known.push.ensures.value
+      ∙ ap (λ it. it ++ [ known.take.result ]) moved
+      ∙ append_assoc known.args.target.old (take i list) _
+      ∙ ap (λ it. known.args.target.old ++ it) (
+          ap (λ it. take i list ++ [ it ]) known.take.ensures.taken
+          ∙ sym (take_next list i found) ∙ ap (λ m. take m list) next))
+
+pub runs-move_in-loop-index-init : needs.runs-move_in-loop-index-init-goal
+runs-move_in-loop-index-init _ known =
+    (omega, ([], refl, (λ _ _ never. absurd (grind only never)), refl),
+      sym (ap (λ it. it ++ drop (known.args.len + 0) known.args.data.old)
+        (append-nil (take known.args.len known.args.data.old))
+        ∙ ap (λ m. take known.args.len known.args.data.old ++ drop m known.args.data.old) omega
+        ∙ take-append-drop known.args.len known.args.data.old))
+
+pub runs-move_in-loop-index-preserved : needs.runs-move_in-loop-index-preserved-goal
+runs-move_in-loop-index-preserved g known =
+    let (low, (freed, size, good, is), is_data) = known.loop-index.invariant in
+    let target = known.args.data.old in
+    let list = known.args.other.old in
+    let len = known.args.len in
+    let i = known.loop-index.index in
+    let left = known.borrow-take.new in
+    let next : i + 1 ≡ known.index.result = omega in
+    let fits : i < length list = omega only (known.loop-index-test.is, known.requires.1) in
+    let found = next_is list freed i size is known.element-other.is in
+    let front = take len target ++ take i list in
+    let count : length front ≡ len + i = grind only (lengths, known.requires, fits) in
+    let later : len + i + 1 ≡ len + known.index.result = omega only next in
+    (omega only (known.loop-index-test.is, next),
+      (freed ++ [ left ], grind only (lengths, size, next),
+        all_joined {P = g.T-Default.is_default} freed [ left ] good
+          (all_one {P = g.T-Default.is_default} left known.take-data.ensures.left),
+        write_next list freed i left size fits is ∙ ap (λ m. (freed ++ [ left ]) ++ drop m list) next),
+      write_next target front (len + i) known.take-data.result count
+        (omega only (known.loop-index-test.is, known.requires.0)) is_data
+      ∙ ap (λ m. (front ++ [ known.take-data.result ]) ++ drop m target) later
+      ∙ ap (λ it. it ++ drop (len + known.index.result) target) (
+          append_assoc (take len target) (take i list) _
+          ∙ ap (λ it. take len target ++ it) (
+              ap (λ it. take i list ++ [ it ]) known.take-data.ensures.taken
+              ∙ sym (take_next list i found) ∙ ap (λ m. take m list) next)))
+
+pub runs-move_in-returns-clause-items : needs.runs-move_in-returns-clause-items-goal
+runs-move_in-returns-clause-items _ known =
+    let (low, _, is) = known.loop-index.invariant in
+    let target = known.args.data.old in
+    let list = known.args.other.old in
+    let done : known.loop-index.index ≡ known.args.count = omega only (low, known.loop-index-test.is) in
+    let whole : known.args.data.new ≡ (take known.args.len target ++ take known.args.count list)
+          ++ drop (known.args.len + known.args.count) target =
+      known.end-data ∙ is
+      ∙ ap (λ m. (take known.args.len target ++ take m list) ++ drop (known.args.len + m) target) done in
+    let size : length (take known.args.len target ++ take known.args.count list) ≡ known.args.len + known.args.count =
+      grind only (lengths, known.requires) in
+    front_of whole size
+
+pub runs-move_in-returns-clause-spare : needs.runs-move_in-returns-clause-spare-goal
+runs-move_in-returns-clause-spare _ known =
+    let (low, _, is) = known.loop-index.invariant in
+    let target = known.args.data.old in
+    let list = known.args.other.old in
+    let done : known.loop-index.index ≡ known.args.count = omega only (low, known.loop-index-test.is) in
+    let whole : known.args.data.new ≡ (take known.args.len target ++ take known.args.count list)
+          ++ drop (known.args.len + known.args.count) target =
+      known.end-data ∙ is
+      ∙ ap (λ m. (take known.args.len target ++ take m list) ++ drop (known.args.len + m) target) done in
+    let size : length (take known.args.len target ++ take known.args.count list) ≡ known.args.len + known.args.count =
+      grind only (lengths, known.requires) in
+    back_of whole size
+    ∙ ap (λ m. drop m target) omega ∙ sym (drop-drop known.args.count known.args.len target)

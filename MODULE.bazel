@@ -1,0 +1,13 @@
+"""Vectors that need no unsafe code, in Rattle, with proofs, with the interface of the Rust crate tinyvec.
+
+Rattle has no package manager, so this module finds Rattle by path: clone
+https://github.com/anthropics/rattle beside this repository, or change the path below.
+"""
+
+module(name = "tinyvec_rattle")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)

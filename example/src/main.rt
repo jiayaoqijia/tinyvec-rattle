@@ -1,0 +1,68 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Uses the vectors, and proves something about functions that do.
+
+use tinyvec::{ArrayVec, SliceVec, TinyVec};
+
+ghost { from Rattle.tinyvec.specs use elements, on_heap };
+
+/// The items below `limit`, in order. `specs/Lib.antt` says what that is.
+#[total]
+pub fn below(items: &[u32], limit: u32) -> TinyVec<u32, 8>
+    ensures { elements result ≡ specs.below limit items.now }
+{
+    let mut kept = TinyVec::new();
+    for &x in items {
+        if x < limit {
+            kept.push(x);
+        }
+    }
+    kept
+}
+
+/// Two numbers always fit into the array, so this never asks for memory.
+#[total]
+#[never_panics]
+pub fn pair(first: u32, second: u32) -> TinyVec<u32, 2>
+    ensures elements { elements result ≡ [ first, second ] }
+    ensures place { on_heap result ≡ false }
+{
+    let mut made = TinyVec::new();
+    made.push(first);
+    made.push(second);
+    made
+}
+
+/// Writes `value` over the first number, through a vector that borrows the slice.
+#[total]
+pub fn restart(slots: &mut [u32], value: u32)
+    requires { 0 < length slots.old }
+    ensures { slots.new ≡ value ∷ drop 1 slots.old }
+{
+    let mut v = SliceVec::from_slice_len(slots, 0);
+    v.push(value);
+}
+
+#[unconfined]
+fn main() {
+    let mut v: TinyVec<u32, 4> = TinyVec::from([1, 2, 3, 4]);
+    assert!(v.is_inline());
+    v.push(5);
+    assert!(v.is_heap());
+
+    let small = below(&v, 4);
+    assert!(small.as_slice() == &[1, 2, 3]);
+    println!("{small:?} are below 4");
+
+    let two = pair(6, 7);
+    println!("{two:?} are in place");
+
+    let mut a: ArrayVec<u32, 4> = ArrayVec::new();
+    a.extend([7, 8, 9]);
+    a.pop();
+    let mut slots = a.into_inner();
+    println!("{slots:?} are the slots");
+    restart(&mut slots, 1);
+    println!("{slots:?} are the slots after a restart");
+}

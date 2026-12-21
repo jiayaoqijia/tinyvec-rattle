@@ -1,0 +1,177 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What takes several elements out of an `ArrayVec`.
+
+use crate::array_iter::{self, ArrayVecIterator};
+use crate::runs;
+use crate::ArrayVec;
+use core::slice;
+use std::alloc::AllocError;
+use std::marker::Unconditional;
+use std::ops::{Range, RangeBounds};
+
+impl<T: Default + Drop, const CAP: usize> ArrayVec<T, CAP> {
+    /// Removes and returns the elements from `at` on. It panics if `at` is past the end.
+    #[inline]
+    pub fn split_off(&mut self, at: usize) -> ArrayVec<T, CAP>
+        ensures front { self.new.items ≡ take at self.old.items }
+        ensures rest { result.items ≡ drop at self.old.items }
+        ensures spare {
+            specs.Frees T-Default.is_default (length self.old.items - at) self.old.spare self.new.spare
+        }
+        ensures rest_spare { specs.vec.All result.spare T-Default.is_default }
+        ensures inside { at ≤ length self.old.items }
+        panics_only_if { length self.old.items < at ⊎ bounds-panic }
+    {
+        let len = self.len as usize;
+        if at > len {
+            panic!("ArrayVec::split_off> at value exceeds length");
+        }
+        let mut rest = ArrayVec::new();
+        runs::exchange(&mut self.slots, len, at, &mut rest.slots);
+        rest.len = (len - at) as u16;
+        self.len = at as u16;
+        rest
+    }
+
+    /// Removes the elements in this range, and gives them in order. It panics unless the range fits.
+    ///
+    /// They are gone from here at once, and not only when the iterator is dropped.
+    #[inline]
+    pub fn drain<R: RangeBounds<usize> + Drop>(&mut self, range: R) -> ArrayVecIterator<T, CAP>
+        ensures {
+            specs.bound.Picks (R-RangeBounds.starts_at range) (R-RangeBounds.ends_at range) (length self.old.items)
+                λ start end.
+                  (result ≡ specs.slice.between self.old.items start end)
+                  × (self.new.items ≡ take start self.old.items ++ drop end self.old.items)
+                  × specs.Frees T-Default.is_default (end - start) self.old.spare self.new.spare
+        }
+        panics_only_if {
+            specs.bound.Misses (R-RangeBounds.starts_at range) (R-RangeBounds.ends_at range) (length self.old.items)
+              (λ _ _. ⊤)
+            ⊎ R-RangeBounds.start_bound-allows this-call (record { now = range }) panic
+            ⊎ R-RangeBounds.end_bound-allows this-call (record { now = range }) panic
+            ⊎ R-Drop.drop-allows this-call range panic
+            ⊎ bounds-panic
+        }
+    {
+        let Range { start, end } = slice::range(range, ..self.len());
+        let count = end - start;
+        self.as_mut_slice().split_at_mut(start).1.rotate_left(count);
+        let kept = self.len() - count;
+        array_iter::iterate(self.split_off(kept))
+    }
+
+    /// Keeps the elements that `keep` wants, in order. It drops the others, and leaves default values in as many slots.
+    #[inline]
+    pub fn retain<F: FnMut(&T) -> bool + Unconditional + Drop>(&mut self, keep: F)
+        ensures items { specs.vec.Retains F-FnMut.post keep self.old.items self.new.items }
+        ensures spare {
+            specs.Frees T-Default.is_default (length self.old.items - length self.new.items) self.old.spare
+              self.new.spare
+        }
+        ensures shorter { length self.new.items ≤ length self.old.items }
+    {
+        self.len = runs::retain(&mut self.slots, self.len as usize, keep) as u16;
+    }
+
+    /// The same, but `keep` may change the elements that it is asked about.
+    #[inline]
+    pub fn retain_mut<F: FnMut(&mut T) -> bool + Unconditional + Drop>(&mut self, keep: F)
+        ensures items { specs.retaining.RetainsChanged F-FnMut.post keep self.old.items self.new.items }
+        ensures spare {
+            specs.Frees T-Default.is_default (length self.old.items - length self.new.items) self.old.spare
+              self.new.spare
+        }
+        ensures shorter { length self.new.items ≤ length self.old.items }
+    {
+        self.len = runs::retain_mut(&mut self.slots, self.len as usize, keep) as u16;
+    }
+
+    /// Moves all elements to a `Vec`, which asks for room for `additional` more.
+    #[inline]
+    pub fn drain_to_vec_and_reserve(&mut self, additional: usize) -> Vec<T>
+        ensures moves { result ≡ self.old.items }
+        ensures empties { self.new.items ≡ [] }
+        ensures spare {
+            specs.Frees T-Default.is_default (length self.old.items) self.old.spare self.new.spare
+        }
+    {
+        let mut moved = Vec::with_capacity(additional.saturating_add(self.len as usize));
+        self.move_to(&mut moved);
+        moved
+    }
+
+    /// The same, but if the allocator refuses the memory, nothing changes.
+    #[inline]
+    pub fn try_drain_to_vec_and_reserve(&mut self, additional: usize) -> Result<Vec<T>, AllocError>
+        ensures {
+            elim result [
+                | Ok moved ↦
+                    (moved ≡ self.old.items) × (self.new.items ≡ [])
+                    × specs.Frees T-Default.is_default (length self.old.items) self.old.spare self.new.spare
+                | Err _ ↦ self.new ≡ self.old
+            ]
+        }
+    {
+        let mut moved = Vec::new();
+        if let Err(refused) = moved.try_reserve(additional.saturating_add(self.len as usize)) {
+            return Err(refused);
+        }
+        self.move_to(&mut moved);
+        Ok(moved)
+    }
+
+    #[inline]
+    pub fn try_drain_to_vec(&mut self) -> Result<Vec<T>, AllocError>
+        ensures {
+            elim result [
+                | Ok moved ↦
+                    (moved ≡ self.old.items) × (self.new.items ≡ [])
+                    × specs.Frees T-Default.is_default (length self.old.items) self.old.spare self.new.spare
+                | Err _ ↦ self.new ≡ self.old
+            ]
+        }
+    {
+        self.try_drain_to_vec_and_reserve(0)
+    }
+
+    /// Moves all elements to the end of `target`.
+    #[inline]
+    pub(crate) fn move_to(&mut self, target: &mut Vec<T>)
+        ensures moves { target.new ≡ target.old ++ self.old.items }
+        ensures empties { self.new.items ≡ [] }
+        ensures spare {
+            specs.Frees T-Default.is_default (length self.old.items) self.old.spare self.new.spare
+        }
+    {
+        runs::move_out(&mut self.slots, self.len as usize, target);
+        self.len = 0;
+    }
+
+    /// Moves all of `source` to the end. The memory of `source` stays there.
+    #[inline]
+    pub(crate) fn take_from(&mut self, source: &mut Vec<T>)
+        requires { length self.old.items + length source.old ≤ specs.room CAP }
+        ensures gains { self.new.items ≡ self.old.items ++ source.old }
+        ensures spare { self.new.spare ≡ drop (length source.old) self.old.spare }
+        ensures empties { source.new ≡ [] }
+    {
+        let count = source.len();
+        runs::move_in(&mut self.slots, self.len as usize, source.as_mut_slice(), count);
+        self.len += count as u16;
+        source.clear();
+    }
+
+    #[inline]
+    pub fn drain_to_vec(&mut self) -> Vec<T>
+        ensures moves { result ≡ self.old.items }
+        ensures empties { self.new.items ≡ [] }
+        ensures spare {
+            specs.Frees T-Default.is_default (length self.old.items) self.old.spare self.new.spare
+        }
+    {
+        self.drain_to_vec_and_reserve(0)
+    }
+}

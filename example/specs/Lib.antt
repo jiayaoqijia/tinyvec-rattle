@@ -1,0 +1,12 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+-- The numbers below `limit`, in the order of the list.
+abbrev pub below : (limit : ℕ) → List ℕ → List ℕ
+below _ [] = []
+below limit (x ∷ rest) = cond (ltb x limit) (x ∷ below limit rest) (below limit rest)

@@ -1,0 +1,200 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Moving elements within a slice whose first `len` slots are in use.
+
+use std::marker::Unconditional;
+use std::mem;
+
+/// Puts `value` in the first unused slot.
+#[inline]
+pub(crate) fn push<T: Drop>(data: &mut [T], len: usize, value: T)
+    requires { len < length data.old }
+    ensures items { take (len + 1) data.new ≡ take len data.old ++ [ value ] }
+    ensures spare { drop (len + 1) data.new ≡ drop 1 (drop len data.old) }
+    ensures size { length data.new ≡ length data.old }
+{
+    data[len] = value;
+}
+
+/// Takes the last element, and leaves a default value.
+#[inline]
+pub(crate) fn pop<T: Default>(data: &mut [T], len: usize) -> T
+    requires { 0 < len × len ≤ length data.old }
+    ensures value { specs.slice.HasAt (take len data.old) (len - 1) result }
+    ensures items { take (len - 1) data.new ≡ take (len - 1) (take len data.old) }
+    ensures spare { specs.Frees T-Default.is_default 1 (drop len data.old) (drop (len - 1) data.new) }
+    ensures size { length data.new ≡ length data.old }
+{
+    mem::take(&mut data[len - 1])
+}
+
+/// Puts `value` before the element at `index`. The later ones move up, over the first unused slot.
+#[inline]
+pub(crate) fn insert<T: Drop>(data: &mut [T], len: usize, index: usize, value: T)
+    requires { index ≤ len × len < length data.old }
+    ensures items {
+        take (len + 1) data.new ≡ take index (take len data.old) ++ (value ∷ drop index (take len data.old))
+    }
+    ensures spare { drop (len + 1) data.new ≡ drop 1 (drop len data.old) }
+    ensures size { length data.new ≡ length data.old }
+{
+    data[len] = value;
+    data.split_at_mut(len + 1).0.split_at_mut(index).1.rotate_right(1);
+}
+
+/// Takes the element at `index`. The later ones move down, and the last slot gets a default value.
+#[inline]
+pub(crate) fn remove<T: Default>(data: &mut [T], len: usize, index: usize) -> T
+    requires { index < len × len ≤ length data.old }
+    ensures value { specs.slice.HasAt (take len data.old) index result }
+    ensures items {
+        take (len - 1) data.new ≡ take index (take len data.old) ++ drop (index + 1) (take len data.old)
+    }
+    ensures spare { specs.Frees T-Default.is_default 1 (drop len data.old) (drop (len - 1) data.new) }
+    ensures size { length data.new ≡ length data.old }
+{
+    let value = mem::take(&mut data[index]);
+    data.split_at_mut(len).0.split_at_mut(index).1.rotate_left(1);
+    value
+}
+
+/// Takes the element at `index`, puts the last one in its place, and a default value in the last slot.
+#[inline]
+pub(crate) fn swap_remove<T: Default>(data: &mut [T], len: usize, index: usize) -> T
+    requires { index < len × len ≤ length data.old }
+    ensures value { specs.slice.HasAt (take len data.old) index result }
+    ensures items { take (len - 1) data.new ≡ specs.vec.swap_remove (take len data.old) index result }
+    ensures spare { specs.Frees T-Default.is_default 1 (drop len data.old) (drop (len - 1) data.new) }
+    ensures size { length data.new ≡ length data.old }
+{
+    let last = mem::take(&mut data[len - 1]);
+    if index == len - 1 {
+        return last;
+    }
+    mem::replace(&mut data[index], last)
+}
+
+/// Drops the elements from `new_len` on, from front to back, and leaves default values.
+#[inline]
+pub(crate) fn truncate<T: Default + Drop>(data: &mut [T], len: usize, new_len: usize)
+    requires { new_len ≤ len × len ≤ length data.old }
+    ensures items { take new_len data.new ≡ take new_len (take len data.old) }
+    ensures spare { specs.Frees T-Default.is_default (len - new_len) (drop len data.old) (drop new_len data.new) }
+    ensures size { length data.new ≡ length data.old }
+    ensures drops { specs.vec.AllFrom new_len (take len data.old) T-Drop.dropped }
+{
+    let mut index = new_len;
+    while index < len {
+        data[index] = T::default();
+        index += 1;
+    }
+}
+
+/// Writes clones of `items` to the first unused slots.
+#[inline]
+pub(crate) fn extend<T: Clone + Drop>(data: &mut [T], len: usize, items: &[T])
+    requires { len + length items.now ≤ length data.old }
+    ensures items {
+        specs.clone.Appends T-Clone.is_clone (take len data.old) items.now (take (len + length items.now) data.new)
+    }
+    ensures spare { drop (len + length items.now) data.new ≡ drop (length items.now) (drop len data.old) }
+    ensures size { length data.new ≡ length data.old }
+{
+    data.split_at_mut(len).1.split_at_mut(items.len()).0.clone_from_slice(items);
+}
+
+/// Swaps the elements from `at` on with the first slots of `other`.
+#[inline]
+pub(crate) fn exchange<T>(data: &mut [T], len: usize, at: usize, other: &mut [T])
+    requires { at ≤ len × len ≤ length data.old × len - at ≤ length other.old }
+    ensures items { take at data.new ≡ take at (take len data.old) }
+    ensures spare { drop at data.new ≡ take (len - at) other.old ++ drop len data.old }
+    ensures other_items { take (len - at) other.new ≡ drop at (take len data.old) }
+    ensures other_spare { drop (len - at) other.new ≡ drop (len - at) other.old }
+    ensures size { length data.new ≡ length data.old }
+    ensures other_size { length other.new ≡ length other.old }
+{
+    data.split_at_mut(len).0.split_at_mut(at).1.swap_with_slice(other.split_at_mut(len - at).0);
+}
+
+/// Keeps the elements that `keep` wants, in order, and says how many there are. It drops each of the others at once,
+/// and leaves a default value.
+#[inline]
+pub(crate) fn retain<T: Default + Drop, F>(data: &mut [T], len: usize, mut keep: F) -> usize
+where
+    F: FnMut(&T) -> bool + Unconditional + Drop,
+    requires { len ≤ length data.old }
+    ensures fits { result ≤ len }
+    ensures items { specs.vec.Retains F-FnMut.post keep (take len data.old) (take result data.new) }
+    ensures spare { specs.Frees T-Default.is_default (len - result) (drop len data.old) (drop result data.new) }
+    ensures size { length data.new ≡ length data.old }
+{
+    let (mut index, mut kept) = (0, 0);
+    while index < len {
+        if keep(&data[index]) {
+            data.swap(kept, index);
+            kept += 1;
+        } else {
+            data[index] = T::default();
+        }
+        index += 1;
+    }
+    kept
+}
+
+/// The same, but `keep` may change the elements that it is asked about.
+#[inline]
+pub(crate) fn retain_mut<T: Default + Drop, F>(data: &mut [T], len: usize, mut keep: F) -> usize
+where
+    F: FnMut(&mut T) -> bool + Unconditional + Drop,
+    requires { len ≤ length data.old }
+    ensures fits { result ≤ len }
+    ensures items { specs.retaining.RetainsChanged F-FnMut.post keep (take len data.old) (take result data.new) }
+    ensures spare { specs.Frees T-Default.is_default (len - result) (drop len data.old) (drop result data.new) }
+    ensures size { length data.new ≡ length data.old }
+{
+    let (mut index, mut kept) = (0, 0);
+    while index < len {
+        if keep(&mut data[index]) {
+            data.swap(kept, index);
+            kept += 1;
+        } else {
+            data[index] = T::default();
+        }
+        index += 1;
+    }
+    kept
+}
+
+/// Moves all elements to the end of `target`, and leaves default values.
+#[inline]
+pub(crate) fn move_out<T: Default>(data: &mut [T], len: usize, target: &mut Vec<T>)
+    requires { len ≤ length data.old }
+    ensures moves { target.new ≡ target.old ++ take len data.old }
+    ensures spare { specs.Frees T-Default.is_default len (drop len data.old) data.new }
+    ensures size { length data.new ≡ length data.old }
+{
+    let mut index = 0;
+    while index < len {
+        target.push(mem::take(&mut data[index]));
+        index += 1;
+    }
+}
+
+/// Moves the first `count` elements of `other` to the first unused slots, and leaves default values there.
+#[inline]
+pub(crate) fn move_in<T: Default + Drop>(data: &mut [T], len: usize, other: &mut [T], count: usize)
+    requires { len + count ≤ length data.old × count ≤ length other.old }
+    ensures items { take (len + count) data.new ≡ take len data.old ++ take count other.old }
+    ensures spare { drop (len + count) data.new ≡ drop count (drop len data.old) }
+    ensures other_spare { specs.Frees T-Default.is_default count (drop count other.old) other.new }
+    ensures size { length data.new ≡ length data.old }
+    ensures other_size { length other.new ≡ length other.old }
+{
+    let mut index = 0;
+    while index < count {
+        data[len + index] = mem::take(&mut other[index]);
+        index += 1;
+    }
+}

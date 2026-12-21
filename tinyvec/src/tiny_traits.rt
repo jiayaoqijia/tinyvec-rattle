@@ -1,0 +1,246 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The traits of a `TinyVec`.
+
+use crate::ArrayVec;
+use crate::TinyVec;
+use std::cmp::Ordering;
+use std::fmt::{self, Debug, Formatter};
+use std::hash::{Hash, Hasher};
+use std::io;
+use std::ops::{DerefSlice, DerefSliceMut};
+use std::slice;
+
+impl<T, const CAP: usize> DerefSlice for TinyVec<T, CAP> {
+    type Elem = T;
+
+    ghost has_elements = { λ own elements. elements ≡ specs.elements own };
+
+    #[inline]
+    fn deref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T, const CAP: usize> DerefSliceMut for TinyVec<T, CAP> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [T] {
+        self.as_mut_slice()
+    }
+}
+
+impl<T: Default + Drop, const CAP: usize> Default for TinyVec<T, CAP> {
+    ghost is_default = { λ it. (specs.elements it ≡ []) × (specs.on_heap it ≡ false) };
+
+    #[inline]
+    fn default() -> TinyVec<T, CAP> {
+        TinyVec::new()
+    }
+}
+
+/// The clone is on the heap if the original is.
+impl<T: Clone, const CAP: usize> Clone for TinyVec<T, CAP> {
+    ghost is_clone = {
+        λ it made.
+          specs.clone.AreClones T-Clone.is_clone (specs.elements it) (specs.elements made)
+          × (specs.on_heap made ≡ specs.on_heap it)
+    };
+
+    fn clone(&self) -> TinyVec<T, CAP> {
+        match self {
+            TinyVec::Inline(items) => TinyVec::Inline(items.clone()),
+            TinyVec::Heap(items) => TinyVec::Heap(items.clone()),
+        }
+    }
+}
+
+impl<T, const CAP: usize> From<ArrayVec<T, CAP>> for TinyVec<T, CAP> {
+    ghost from_gives = { λ items made. made ≡ specs.inline items };
+
+    #[inline]
+    fn from(items: ArrayVec<T, CAP>) -> TinyVec<T, CAP> {
+        TinyVec::Inline(items)
+    }
+}
+
+/// All values of the array are elements. It panics if the array has more than 65535.
+impl<T, const CAP: usize> From<[T; CAP]> for TinyVec<T, CAP> {
+    ghost from_gives = {
+        λ array made. (specs.elements made ≡ array) × (specs.on_heap made ≡ false) × length array ≤ 65535
+    };
+
+    #[inline]
+    #[partial]
+    fn from(array: [T; CAP]) -> TinyVec<T, CAP> {
+        TinyVec::Inline(ArrayVec::from(array))
+    }
+}
+
+/// It is on the heap if the array has no room for so many elements.
+impl<'a, T: Clone + Default + Drop, const CAP: usize> From<&'a [T]> for TinyVec<T, CAP> {
+    ghost from_gives = {
+        λ items made.
+          specs.clone.AreClones T-Clone.is_clone items.now (specs.elements made)
+          × (specs.on_heap made ≡ ltb (specs.room CAP) (length items.now))
+    };
+
+    #[inline]
+    fn from(items: &'a [T]) -> TinyVec<T, CAP> {
+        let mut made = TinyVec::new();
+        made.extend_from_slice(items);
+        made
+    }
+}
+
+impl<T: PartialEq, const CAP: usize> PartialEq for TinyVec<T, CAP> {
+    ghost eq = { λ x y. specs.cmp.list_eq T-PartialEq.eq (specs.elements x) (specs.elements y) };
+
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: Eq, const CAP: usize> Eq for TinyVec<T, CAP> {}
+
+impl<T: PartialOrd, const CAP: usize> PartialOrd for TinyVec<T, CAP> {
+    ghost partial_cmp = {
+        λ x y. specs.cmp.list_partial_cmp T-PartialOrd.partial_cmp (specs.elements x) (specs.elements y)
+    };
+
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        self.as_slice().partial_cmp(&other.as_slice())
+    }
+}
+
+impl<T: Ord, const CAP: usize> Ord for TinyVec<T, CAP> {
+    ghost cmp = { λ x y. specs.cmp.list_cmp T-Ord.cmp (specs.elements x) (specs.elements y) };
+
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_slice().cmp(&other.as_slice())
+    }
+}
+
+impl<T: Hash, const CAP: usize> Hash for TinyVec<T, CAP> {
+    ghost hash = { λ it. specs.hash.slice T-Hash.is_byte T-Hash.hash (specs.elements it) };
+
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+impl<T: Debug, const CAP: usize> Debug for TinyVec<T, CAP> {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.as_slice().fmt(f)
+    }
+}
+
+impl<'a, T, const CAP: usize> IntoIterator for &'a TinyVec<T, CAP> {
+    type Item = &'a T;
+    type IntoIter = slice::Iter<'a, T>;
+
+    ghost into_iter_gives = { λ it made. made ≡ specs.elements it.now };
+    ghost sized = { specs.counted λ it. specs.elements it.now };
+
+    #[inline]
+    fn into_iter(self) -> slice::Iter<'a, T> {
+        self.as_slice().iter()
+    }
+}
+
+impl<'a, T, const CAP: usize> IntoIterator for &'a mut TinyVec<T, CAP> {
+    type Item = &'a mut T;
+    type IntoIter = slice::IterMut<'a, T>;
+
+    ghost into_iter_gives = {
+        λ it made.
+          specs.iter.LendsAll (record { old = specs.elements it.old; new = specs.elements it.new }) made
+          × (specs.on_heap it.new ≡ specs.on_heap it.old)
+    };
+
+    #[inline]
+    fn into_iter(self) -> slice::IterMut<'a, T> {
+        self.as_mut_slice().iter_mut()
+    }
+}
+
+impl<T: Default + Drop, const CAP: usize> Extend<T> for TinyVec<T, CAP> {
+    ghost extend_one_gives = { λ before item after. specs.elements after ≡ specs.elements before ++ [ item ] };
+
+    #[inline]
+    #[partial]
+    #[never_panics]
+    fn extend<I>(&mut self, items: I)
+    where
+        I: IntoIterator<Item = T> + Drop,
+        I::IntoIter: Drop,
+    {
+        self.push_all(items.into_iter());
+    }
+
+    #[inline]
+    fn extend_one(collection: &mut TinyVec<T, CAP>, item: T) {
+        collection.push(item);
+    }
+}
+
+impl<T: Default + Drop, const CAP: usize> FromIterator<T> for TinyVec<T, CAP> {
+    ghost start_gives = { λ it. elim it [ Some made ↦ specs.elements made ≡ [] | None ↦ ⊥ ] };
+    ghost collect_one_gives = {
+        λ before item wants_more after.
+          (specs.elements after ≡ specs.elements before ++ [ item ]) × (wants_more ≡ true)
+    };
+
+    #[inline]
+    #[partial]
+    #[never_panics]
+    fn from_iter<I>(items: I) -> TinyVec<T, CAP>
+    where
+        I: IntoIterator<Item = T> + Drop,
+        I::IntoIter: Drop,
+    {
+        let mut made = TinyVec::new();
+        made.push_all(items.into_iter());
+        made
+    }
+
+    #[inline]
+    fn start_collecting() -> Option<TinyVec<T, CAP>> {
+        Some(TinyVec::new())
+    }
+
+    #[inline]
+    fn collect_one(collected: &mut TinyVec<T, CAP>, item: T, more: usize) -> bool {
+        if more != 0 {
+            collected.reserve(more.saturating_add(1));
+        }
+        collected.push(item);
+        true
+    }
+}
+
+/// It never fails.
+impl<const CAP: usize> io::Write for TinyVec<u8, CAP> {
+    ghost write_gives = {
+        λ before bytes result after.
+          (result ≡ Ok (length bytes)) × (specs.elements after ≡ specs.elements before ++ bytes)
+          × (specs.on_heap after ≡ specs.outgrown CAP (length (specs.elements before) + length bytes) before)
+    };
+    ghost flush_gives = { λ before result after. (result ≡ Ok tt) × (after ≡ before) };
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    #[inline]
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}

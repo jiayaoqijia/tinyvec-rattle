@@ -1,0 +1,124 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of what adds many elements to a `TinyVec`.
+from RattleGenerated.Prelude use ThisTarget
+mod Growing {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.alloc.specs.Vec use All, Makes
+from Rattle.core.specs.Lemmas.Traits.Iterator use then_drains, yields_one_more
+from Rattle.core.specs.Sequences.Array use Each
+from Rattle.core.specs.Traits.Clone use Appends, AreClones, Relation, or_itself
+use Rattle.tinyvec.crate.needs {𝓁} as needs
+from Rattle.tinyvec.crate.proofs.Filling {𝓁} use no_clones
+from Rattle.tinyvec.crate.proofs.Parts use from_each
+from Rattle.tinyvec.specs use elements
+from native.List use drop, length, lengths, replicate, take, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use Lift, inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} (R : Relation A) where
+  -- What clones all, clones each or gives the value itself.
+  each_or_itself : (list made : List A) → AreClones R list made → AreClones (or_itself R) list made
+  each_or_itself [] [] _ = tt
+  each_or_itself (_ ∷ list) (_ ∷ made) (first, rest) = (inr first, each_or_itself list made rest)
+  each_or_itself [] (_ ∷ _) never = absurd never
+  each_or_itself (_ ∷ _) [] never = absurd never
+
+  appends_or_itself : (old list new : List A) → Appends R old list new → Appends (or_itself R) old list new
+  appends_or_itself _ list _ (made, all, is) = (made, each_or_itself list made all, is)
+
+-- What a closure promises of each value holds for all that it gives.
+all_made {𝓀} : {A State : Type 0} {P : A → Type 0} {gives : State → Unit {0} → A → State → Type 𝓀}
+    → ((state : State) (x : A) (next : State) → gives state tt x next → P x)
+    → (state : State) (made : List A) → Makes gives state made → Each P made
+all_made _ _ [] _ = tt
+all_made {P = P} {gives = gives} good state (x ∷ rest) (next, first, later) =
+    (good state x next first, all_made {P = P} {gives = gives} good next rest later)
+
+pub growing-impl-TinyVec-T-CAP-resize-returns-then-new_len-len-clause-elements : needs.growing-impl-TinyVec-T-CAP-resize-returns-then-new_len-len-clause-elements-goal
+growing-impl-TinyVec-T-CAP-resize-returns-then-new_len-len-clause-elements _ known =
+    ([], no_clones _ known.args.value _ (omega only (known.if-new_len-len.is, known.len-len.ensures.is)),
+      known.truncate.ensures.keeps ∙ sym (append-nil (take known.args.new_len (elements known.args.self.old))))
+
+pub growing-impl-TinyVec-T-CAP-resize_with-returns-then-new_len-len-clause-elements : needs.growing-impl-TinyVec-T-CAP-resize_with-returns-then-new_len-len-clause-elements-goal
+growing-impl-TinyVec-T-CAP-resize_with-returns-then-new_len-len-clause-elements _ known =
+    ([], tt,
+      known.truncate.ensures.keeps ∙ sym (append-nil (take known.args.new_len (elements known.args.self.old))))
+
+pub growing-impl-TinyVec-T-CAP-resize-returns-clause-elements : needs.growing-impl-TinyVec-T-CAP-resize-returns-clause-elements-goal
+growing-impl-TinyVec-T-CAP-resize-returns-clause-elements g known =
+    let R = g.T-Clone.is_clone in
+    let new_len = known.args.new_len in
+    let value = known.args.value in
+    let same = known.reserve.ensures.elements in
+    elim known.match-self.branch [
+      | inl way ↦
+          let old = ap elements (sym way.in-Inline.is) ∙ same in
+          subst
+            (λ it. Appends (or_itself R) (take new_len it) (replicate (new_len - length it) value)
+              (elements known.args.self.new))
+            old
+            (subst (Appends (or_itself R) (take new_len way.in-Inline.field-0.items)
+                (replicate (new_len - length way.in-Inline.field-0.items) value))
+              (sym (ap elements (known.end-self ∙ way.self-is)))
+              (appends_or_itself R _ _ _ way.resize.ensures.items))
+      | inr way ↦
+          let old = ap elements (sym way.in-Heap.is) ∙ same in
+          subst
+            (λ it. Appends (or_itself R) (take new_len it) (replicate (new_len - length it) value)
+              (elements known.args.self.new))
+            old
+            (subst (Appends (or_itself R) (take new_len way.in-Heap.field-0)
+                (replicate (new_len - length way.in-Heap.field-0) value))
+              (sym (ap elements (known.end-self ∙ way.self-is)))
+              way.resize-in-Heap.ensures.value)
+    ]
+
+pub tiny_vec-impl-TinyVec-T-CAP-2-with_initial_len-returns-clause-elements : needs.tiny_vec-impl-TinyVec-T-CAP-2-with_initial_len-returns-clause-elements-goal
+tiny_vec-impl-TinyVec-T-CAP-2-with_initial_len-returns-clause-elements g known =
+    let P = g.T-Default.is_default in
+    let (made, makes, is) = known.resize_with.ensures.elements in
+    let empty : take known.args.len (elements known.new-made.result) ≡ [] =
+      ap (take known.args.len) known.new-made.ensures.elements ∙ grind only lengths in
+    subst (λ list. All list P) (sym (is ∙ ap (λ front. front ++ made) empty))
+      (from_each {P = P} made (
+        all_made {P = P} {gives = λ _ _ x _. Lift {0, 𝓁} (P x)} (λ _ _ _ gave. gave.lower) _ made makes))
+
+pub moving-impl-ArrayVec-T-CAP-take_from-returns-clause-gains : needs.moving-impl-ArrayVec-T-CAP-take_from-returns-clause-gains-goal
+moving-impl-ArrayVec-T-CAP-take_from-returns-clause-gains _ known =
+    let count = known.len-count.result in
+    let source = known.args.source.old in
+    ap (λ it. it.items) known.end-self
+    ∙ known.move_in.ensures.items
+    ∙ ap (λ list. list ++ take count known.as_mut_slice.result.old) (sym (ap (λ it. it.items) known.fields_of-self.is))
+    ∙ ap (λ list. known.args.self.old.items ++ take count list) known.as_mut_slice.ensures.before
+    ∙ ap (λ list. known.args.self.old.items ++ list)
+        (take_of_length-le source (omega only known.len-count.ensures.value))
+
+pub growing-impl-TinyVec-T-CAP-push_all-loop-items-init : needs.growing-impl-TinyVec-T-CAP-push_all-loop-items-init-goal
+growing-impl-TinyVec-T-CAP-push_all-loop-items-init _ known =
+    ([], record { lower = refl }, known.reserve.ensures.elements ∙ sym (append-nil (elements known.args.self.old)))
+
+pub growing-impl-TinyVec-T-CAP-push_all-loop-items-preserved : needs.growing-impl-TinyVec-T-CAP-push_all-loop-items-preserved-goal
+growing-impl-TinyVec-T-CAP-push_all-loop-items-preserved g known =
+    let it = known.loop-items in
+    let (added, so_far, is) = it.invariant in
+    let x = known.in-Some.field-0 in
+    let gives = g.I-Iterator.next_gives in
+    let step =
+      subst (λ result. gives it.items result known.borrow-next.new) known.in-Some.is known.next.ensures.value in
+    (added ++ [ x ], yields_one_more gives known.args.items added so_far step,
+      known.push.ensures.adds ∙ ap (λ list. list ++ [ x ]) is ∙ append_assoc (elements known.args.self.old) added [ x ])
+
+pub growing-impl-TinyVec-T-CAP-push_all-returns : needs.growing-impl-TinyVec-T-CAP-push_all-returns-goal
+growing-impl-TinyVec-T-CAP-push_all-returns g known =
+    let it = known.loop-items in
+    let (added, so_far, is) = it.invariant in
+    let gives = g.I-Iterator.next_gives in
+    let step =
+      subst (λ result. gives it.items result known.borrow-next.new) known.in-None.is known.next.ensures.value in
+    (added, then_drains gives known.args.items added so_far step, ap elements known.end-self ∙ is)
+

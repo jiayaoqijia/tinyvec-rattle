@@ -1,0 +1,91 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts say. The rest is in the words of Rattle's own library, so that these vectors can stand
+-- wherever a `Vec` does.
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use min
+from Rattle.alloc.specs.Vec use All
+from Rattle.core.specs.Traits.Iterator use Steps, Yields, YieldsThen
+from Rattle.core.specs.Traits.Iterator.Ending use Sized
+from Rattle.core.specs.Traits.Iterator.Remaining use is_counted_alike, sized_by
+from native.Bool use ltb
+from native.List use drop, length, take
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌
+from std.Logic use ◌⊎◌
+from std.Option use none
+from std.Path use ◌≡◌
+
+pub use Rattle.alloc.specs.Retaining as retaining
+pub use Rattle.alloc.specs.Vec as vec
+pub use Rattle.core.specs.Sequences.Slice as slice
+pub use Rattle.core.specs.Sequences.Slice.Bound as bound
+pub use Rattle.core.specs.Traits.Clone as clone
+pub use Rattle.core.specs.Traits.Cmp as cmp
+pub use Rattle.core.specs.Traits.Hash as hash
+pub use Rattle.core.specs.Traits.Iterator as iter
+pub use Rattle.core.specs.Traits.Iterator.Remaining as remaining
+pub from native.List use get_elem?, replicate
+
+-- What a contract sees of an `ArrayVec`: its elements, and the values in the slots after them. Together they are
+-- the array.
+pub record Stored (A : Type 0) : Type 0 where
+  pub items : List A
+  pub spare : List A
+
+abbrev pub all_slots : {A : Type 0} → Stored A → List A
+all_slots it = it.items ++ it.spare
+
+-- How many elements fit into an array of `cap` slots, since the crate counts them with 16 bits.
+abbrev pub room : (cap : ℕ) → ℕ
+room cap = min cap 65535
+
+-- After a call that removes `count` elements, so many more slots are unused, and each of them has a default value.
+abbrev pub Frees : {A : Type 0} → (is_default : A → Type 0) → (count : ℕ) (spare after : List A) → Type 0
+Frees {A} is_default count spare after =
+    (freed : List A) × (length freed ≡ count) × All freed is_default × (after ≡ freed ++ spare)
+
+-- The unused slots after a call that brings the length to `new_len`.
+abbrev pub Resizes : {A : Type 0} → (is_default : A → Type 0) → (new_len : ℕ) → Stored A → (after : List A) → Type 0
+Resizes is_default new_len old after =
+    (new_len ≤ length old.items → Frees is_default (length old.items - new_len) old.spare after)
+    × (length old.items ≤ new_len → after ≡ drop (new_len - length old.items) old.spare)
+
+-- An iterator gave these items, and became `after`. That was enough to fill all `room`, or it gave `None` then.
+abbrev pub Fills {ℓ} : {S A : Type 0} → Steps {ℓ} S A → (before : S) → List A → (after : S) → (room : ℕ) → Type ℓ
+Fills gives before added after room =
+    length added ≤ room
+    × ((length added ≡ room × Yields gives before added after)
+      ⊎ (length added < room × YieldsThen gives before added none after))
+
+-- An iterator over these elements gives as many as there are.
+abbrev pub counted : {I A : Type 0} (items : I → List A) → Sized (λ (it : I) made. made ≡ items it) length
+counted items = sized_by _ length (λ it. length (items it)) λ it. is_counted_alike length (items it)
+
+-- What a contract sees of a `TinyVec`: whether its elements are in its array or on the heap.
+pub data Tiny (A : Type 0) : Type 0 where
+  inline : Stored A → Tiny A
+  heap : List A → Tiny A
+
+abbrev pub elements : {A : Type 0} → Tiny A → List A
+elements (inline it) = it.items
+elements (heap items) = items
+
+abbrev pub on_heap : {A : Type 0} → Tiny A → Bool
+on_heap (inline _) = false
+on_heap (heap _) = true
+
+-- Whether it is on the heap after a call that needs room for `needed` elements. It never goes back by itself.
+abbrev pub outgrown : {A : Type 0} (cap needed : ℕ) → Tiny A → Bool
+outgrown cap needed it = on_heap it || ltb (room cap) needed
+
+-- What a contract sees of a `SliceVec`: its elements, the values in the slots after them, and what the slice will
+-- hold once the vector no longer borrows it.
+pub record Lent (A : Type 0) : Type 0 where
+  pub items : List A
+  pub spare : List A
+  pub ends : List A
+
+abbrev pub lent_slots : {A : Type 0} → Lent A → List A
+lent_slots it = it.items ++ it.spare

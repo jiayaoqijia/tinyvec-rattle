@@ -1,0 +1,17 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.example.crate.given use below-given
+from Rattle.example.specs use below as expected
+from Rattle.tinyvec.specs use elements
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+-- What it has, with what the rest will add, is the answer.
+abbrev pub below {𝓁} : below-given {𝓁, _}
+below = record {
+  loop-x = λ now. elements now.kept ++ expected now.limit now.x-iterator ≡ expected now.limit now.items.now;
+}

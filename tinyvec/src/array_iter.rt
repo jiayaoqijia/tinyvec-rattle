@@ -1,0 +1,120 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Moves the elements out of an `ArrayVec`.
+
+use crate::ArrayVec;
+use std::fmt::{self, Debug, Formatter};
+use std::iter::FusedIterator;
+use std::marker::Model;
+use std::mem;
+
+/// The slots from `base` up to `tail` hold the elements that are left, which is what a contract sees.
+#[derive(Drop)]
+pub struct ArrayVecIterator<T, const CAP: usize> {
+    slots: [T; CAP],
+    base: u16,
+    tail: u16,
+
+    ghost inside: { base ≤ tail × tail ≤ length slots },
+}
+
+impl<T, const CAP: usize> Model for ArrayVecIterator<T, CAP> {
+    ghost Value = { List T };
+    ghost ArrayVecIterator = { λ slots base tail. specs.slice.between slots base tail };
+}
+
+impl<T, const CAP: usize> ArrayVecIterator<T, CAP> {
+    #[inline]
+    fn left(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        (self.tail - self.base) as usize
+    }
+
+    /// Those that are left.
+    #[inline]
+    pub fn as_slice(&self) -> &[T]
+        ensures { result.now ≡ self.now }
+    {
+        self.slots.split_at(self.tail as usize).0.split_at(self.base as usize).1
+    }
+}
+
+impl<T: Default, const CAP: usize> Iterator for ArrayVecIterator<T, CAP> {
+    type Item = T;
+
+    ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+    ghost remaining = { specs.remaining.from_first λ it. it };
+
+    #[inline]
+    fn next(&mut self) -> Option<T> {
+        let index = self.base;
+        if index == self.tail {
+            return None;
+        }
+        self.base = index + 1;
+        Some(mem::take(&mut self.slots[index as usize]))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.left();
+        (len, Some(len))
+    }
+}
+
+impl<T: Default, const CAP: usize> FusedIterator for ArrayVecIterator<T, CAP> {}
+
+impl<T: Default, const CAP: usize> DoubleEndedIterator for ArrayVecIterator<T, CAP> {
+    ghost next_back_gives = { specs.iter.Lifted specs.iter.YieldsLast };
+    ghost remaining_back = { specs.remaining.from_last λ it. it };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<T> {
+        if self.base == self.tail {
+            return None;
+        }
+        let index = self.tail - 1;
+        self.tail = index;
+        Some(mem::take(&mut self.slots[index as usize]))
+    }
+}
+
+impl<T: Default, const CAP: usize> ExactSizeIterator for ArrayVecIterator<T, CAP> {
+    ghost len_gives = { λ it len. len ≡ length it };
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.left()
+    }
+}
+
+impl<T: Debug, const CAP: usize> Debug for ArrayVecIterator<T, CAP> {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ArrayVecIterator").field(&self.as_slice()).finish()
+    }
+}
+
+impl<T: Default, const CAP: usize> IntoIterator for ArrayVec<T, CAP> {
+    type Item = T;
+    type IntoIter = ArrayVecIterator<T, CAP>;
+
+    ghost into_iter_gives = { λ it made. made ≡ it.items };
+    ghost sized = { specs.counted λ it. it.items };
+
+    #[inline]
+    fn into_iter(self) -> ArrayVecIterator<T, CAP> {
+        iterate(self)
+    }
+}
+
+#[inline]
+pub(crate) fn iterate<T, const CAP: usize>(items: ArrayVec<T, CAP>) -> ArrayVecIterator<T, CAP>
+    ensures { result ≡ items.items }
+    panics_only_if { ⊥ }
+{
+    let ArrayVec { len, slots } = items;
+    ArrayVecIterator { slots, base: 0, tail: len }
+}

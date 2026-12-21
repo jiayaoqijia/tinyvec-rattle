@@ -1,0 +1,128 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Ending
+pub mod Filling
+pub mod Growing
+pub mod Kept
+pub mod Moving
+pub mod Parts
+pub mod Ranges
+pub mod Runs
+pub mod Slices
+pub mod Staying
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub from Rattle.tinyvec.crate.proofs.Ending use
+    slice_vec-impl-Drop-for-SliceVec-s-T-drop-returns
+pub from Rattle.tinyvec.crate.proofs.Filling use
+    filling-impl-ArrayVec-T-CAP-2-resize-loop-missing-init,
+    filling-impl-ArrayVec-T-CAP-2-resize-loop-missing-preserved,
+    filling-impl-ArrayVec-T-CAP-2-resize-returns-clause-items,
+    filling-impl-ArrayVec-T-CAP-2-resize-returns-then-new_len-len-clause-items,
+    filling-impl-ArrayVec-T-CAP-2-resize_with-loop-missing-init,
+    filling-impl-ArrayVec-T-CAP-2-resize_with-loop-missing-preserved,
+    filling-impl-ArrayVec-T-CAP-2-resize_with-returns-clause-items,
+    filling-impl-ArrayVec-T-CAP-2-resize_with-returns-then-new_len-len-clause-items,
+    moving-impl-ArrayVec-T-CAP-split_off-returns-clause-rest_spare,
+    moving-impl-ArrayVec-T-CAP-split_off-returns-clause-spare
+pub from Rattle.tinyvec.crate.proofs.Growing use
+    growing-impl-TinyVec-T-CAP-push_all-loop-items-init,
+    growing-impl-TinyVec-T-CAP-push_all-loop-items-preserved,
+    growing-impl-TinyVec-T-CAP-push_all-returns,
+    growing-impl-TinyVec-T-CAP-resize-returns-clause-elements,
+    growing-impl-TinyVec-T-CAP-resize-returns-then-new_len-len-clause-elements,
+    growing-impl-TinyVec-T-CAP-resize_with-returns-then-new_len-len-clause-elements,
+    moving-impl-ArrayVec-T-CAP-take_from-returns-clause-gains,
+    tiny_vec-impl-TinyVec-T-CAP-2-with_initial_len-returns-clause-elements
+pub from Rattle.tinyvec.crate.proofs.Kept use
+    array_vec-impl-ArrayVec-T-CAP-2-into_inner-returns,
+    array_vec-impl-ArrayVec-T-CAP-2-new-returns-clause-spare,
+    array_vec-impl-ArrayVec-T-CAP-2-truncate-returns-then-new_len-len-clause-drops,
+    array_vec-impl-ArrayVec-T-CAP-2-truncate-returns-then-new_len-len-clause-keeps,
+    array_vec-impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-after,
+    array_vec-impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-spare,
+    filling-impl-ArrayVec-T-CAP-as_inner-returns,
+    filling-impl-ArrayVec-T-CAP-as_mut_inner-returns-clause-before,
+    filling-impl-ArrayVec-T-CAP-grab_spare_slice_mut-returns-clause-after,
+    filling-impl-ArrayVec-T-CAP-grab_spare_slice_mut-returns-clause-items,
+    filling-impl-ArrayVec-T-CAP-set_len-returns-clause-items,
+    filling-impl-ArrayVec-T-CAP-set_len-returns-clause-spare
+pub from Rattle.tinyvec.crate.proofs.Moving use
+    array_iter-impl-DoubleEndedIterator-for-ArrayVecIterator-T-CAP-next_back-returns,
+    array_iter-impl-Iterator-for-ArrayVecIterator-T-CAP-next-returns,
+    array_traits-impl-Clone-for-ArrayVec-T-CAP-clone-returns,
+    array_traits-impl-From-T-CAP-for-ArrayVec-T-CAP-from-returns,
+    array_traits-impl-TryFrom-a-T-for-ArrayVec-T-CAP-try_from-returns,
+    filling-impl-ArrayVec-T-CAP-2-fill-loop-left-init,
+    filling-impl-ArrayVec-T-CAP-2-fill-loop-left-preserved,
+    filling-impl-ArrayVec-T-CAP-2-push_all-loop-items-init,
+    filling-impl-ArrayVec-T-CAP-2-push_all-loop-items-preserved,
+    filling-impl-ArrayVec-T-CAP-2-push_all-returns
+pub from Rattle.tinyvec.crate.proofs.Ranges use
+    moving-impl-ArrayVec-T-CAP-drain-returns,
+    tiny_vec-impl-TinyVec-T-CAP-2-drain-returns
+pub from Rattle.tinyvec.crate.proofs.Runs use
+    runs-exchange-returns-clause-items,
+    runs-exchange-returns-clause-other_items,
+    runs-exchange-returns-clause-other_spare,
+    runs-exchange-returns-clause-spare,
+    runs-extend-returns-clause-items,
+    runs-extend-returns-clause-spare,
+    runs-insert-returns-clause-items,
+    runs-insert-returns-clause-spare,
+    runs-move_in-loop-index-init,
+    runs-move_in-loop-index-preserved,
+    runs-move_in-returns-clause-items,
+    runs-move_in-returns-clause-spare,
+    runs-move_out-loop-index-init,
+    runs-move_out-loop-index-preserved,
+    runs-pop-returns,
+    runs-pop-returns-clause-items,
+    runs-pop-returns-clause-spare,
+    runs-push-returns-clause-items,
+    runs-push-returns-clause-spare,
+    runs-remove-returns,
+    runs-remove-returns-clause-items,
+    runs-remove-returns-clause-spare,
+    runs-swap_remove-returns,
+    runs-swap_remove-returns-clause-items,
+    runs-swap_remove-returns-clause-spare,
+    runs-swap_remove-returns-then-index-len,
+    runs-swap_remove-returns-then-index-len-clause-items,
+    runs-swap_remove-returns-then-index-len-clause-spare,
+    runs-truncate-loop-index-init,
+    runs-truncate-loop-index-preserved,
+    runs-truncate-returns-clause-drops,
+    runs-truncate-returns-clause-items,
+    runs-truncate-returns-clause-spare
+pub from Rattle.tinyvec.crate.proofs.Slices use
+    slice_traits-impl-From-s-mut-T-for-SliceVec-s-T-from-returns,
+    slice_vec-impl-SliceVec-s-T-2-truncate-returns-then-new_len-len-clause-drops,
+    slice_vec-impl-SliceVec-s-T-2-truncate-returns-then-new_len-len-clause-keeps,
+    slice_vec-impl-SliceVec-s-T-3-push_all-loop-items-init,
+    slice_vec-impl-SliceVec-s-T-3-push_all-loop-items-preserved,
+    slice_vec-impl-SliceVec-s-T-3-push_all-returns,
+    slice_vec-impl-SliceVec-s-T-as_inner-returns,
+    slice_vec-impl-SliceVec-s-T-as_mut_inner-returns-clause-before,
+    slice_vec-impl-SliceVec-s-T-as_mut_slice-returns-clause-after,
+    slice_vec-impl-SliceVec-s-T-as_mut_slice-returns-clause-spare,
+    slice_vec-impl-SliceVec-s-T-grab_spare_slice_mut-returns-clause-after,
+    slice_vec-impl-SliceVec-s-T-grab_spare_slice_mut-returns-clause-items,
+    slice_vec-impl-SliceVec-s-T-set_len-returns-clause-items,
+    slice_vec-impl-SliceVec-s-T-set_len-returns-clause-spare,
+    slice_vec-impl-SliceVec-s-T-split_off-returns-clause-front,
+    slice_vec-impl-SliceVec-s-T-split_off-returns-clause-rest,
+    slice_vec-impl-SliceVec-s-T-split_off-returns-clause-rest_spare
+pub from Rattle.tinyvec.crate.proofs.Staying use
+    runs-retain-loop-index-init,
+    runs-retain-loop-index-preserved,
+    runs-retain-returns-clause-items,
+    runs-retain-returns-clause-spare,
+    runs-retain_mut-loop-index-init,
+    runs-retain_mut-loop-index-preserved,
+    runs-retain_mut-returns-clause-items,
+    runs-retain_mut-returns-clause-spare

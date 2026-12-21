@@ -1,0 +1,116 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Moves the elements out of a `TinyVec`.
+
+use crate::array_iter::{self, ArrayVecIterator};
+use crate::TinyVec;
+use std::fmt::{self, Debug, Formatter};
+use std::iter::FusedIterator;
+use std::marker::Model;
+use std::vec;
+
+/// A contract sees the elements that are left.
+#[derive(Drop)]
+pub enum TinyVecIterator<T, const CAP: usize> {
+    Inline(ArrayVecIterator<T, CAP>),
+    Heap(vec::IntoIter<T>),
+}
+
+impl<T, const CAP: usize> Model for TinyVecIterator<T, CAP> {
+    ghost Value = { List T };
+    ghost Inline = { λ items. items };
+    ghost Heap = { λ items. items };
+}
+
+impl<T, const CAP: usize> TinyVecIterator<T, CAP> {
+    /// Those that are left.
+    #[inline]
+    pub fn as_slice(&self) -> &[T]
+        ensures { result.now ≡ self.now }
+    {
+        match self {
+            TinyVecIterator::Inline(items) => items.as_slice(),
+            TinyVecIterator::Heap(items) => items.as_slice(),
+        }
+    }
+}
+
+impl<T: Default, const CAP: usize> Iterator for TinyVecIterator<T, CAP> {
+    type Item = T;
+
+    ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+    ghost remaining = { specs.remaining.from_first λ it. it };
+
+    #[inline]
+    fn next(&mut self) -> Option<T> {
+        match self {
+            TinyVecIterator::Inline(items) => items.next(),
+            TinyVecIterator::Heap(items) => items.next(),
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.len();
+        (len, Some(len))
+    }
+}
+
+impl<T: Default, const CAP: usize> FusedIterator for TinyVecIterator<T, CAP> {}
+
+impl<T: Default, const CAP: usize> DoubleEndedIterator for TinyVecIterator<T, CAP> {
+    ghost next_back_gives = { specs.iter.Lifted specs.iter.YieldsLast };
+    ghost remaining_back = { specs.remaining.from_last λ it. it };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<T> {
+        match self {
+            TinyVecIterator::Inline(items) => items.next_back(),
+            TinyVecIterator::Heap(items) => items.next_back(),
+        }
+    }
+}
+
+impl<T: Default, const CAP: usize> ExactSizeIterator for TinyVecIterator<T, CAP> {
+    ghost len_gives = { λ it len. len ≡ length it };
+
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            TinyVecIterator::Inline(items) => items.len(),
+            TinyVecIterator::Heap(items) => items.len(),
+        }
+    }
+}
+
+impl<T: Debug, const CAP: usize> Debug for TinyVecIterator<T, CAP> {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("TinyVecIterator").field(&self.as_slice()).finish()
+    }
+}
+
+impl<T: Default, const CAP: usize> IntoIterator for TinyVec<T, CAP> {
+    type Item = T;
+    type IntoIter = TinyVecIterator<T, CAP>;
+
+    ghost into_iter_gives = { λ it made. made ≡ specs.elements it };
+    ghost sized = { specs.counted specs.elements };
+
+    #[inline]
+    fn into_iter(self) -> TinyVecIterator<T, CAP> {
+        iterate(self)
+    }
+}
+
+#[inline]
+pub(crate) fn iterate<T, const CAP: usize>(items: TinyVec<T, CAP>) -> TinyVecIterator<T, CAP>
+    ensures { result ≡ specs.elements items }
+    panics_only_if { ⊥ }
+{
+    match items {
+        TinyVec::Inline(items) => TinyVecIterator::Inline(array_iter::iterate(items)),
+        TinyVec::Heap(items) => TinyVecIterator::Heap(items.into_iter()),
+    }
+}

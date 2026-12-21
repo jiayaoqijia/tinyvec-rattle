@@ -1,0 +1,300 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A vector that starts in an array, and moves to the heap when it grows past that.
+
+use crate::ArrayVec;
+use crate::tiny_iter::{self, TinyVecIterator};
+use core::slice;
+use std::alloc::AllocError;
+use std::marker::{Model, Unconditional};
+use std::ops::{Range, RangeBounds};
+
+/// Once it is on the heap it stays there, until `shrink_to_fit`.
+#[derive(Drop)]
+pub enum TinyVec<T, const CAP: usize> {
+    Inline(ArrayVec<T, CAP>),
+    Heap(Vec<T>),
+}
+
+impl<T, const CAP: usize> Model for TinyVec<T, CAP> {
+    ghost Value = { specs.Tiny T };
+    ghost Inline = { λ items. specs.inline items };
+    ghost Heap = { λ items. specs.heap items };
+}
+
+impl<T, const CAP: usize> TinyVec<T, CAP> {
+    #[inline]
+    pub fn is_heap(&self) -> bool
+        ensures { result ≡ specs.on_heap self.now }
+    {
+        match self {
+            TinyVec::Inline(_) => false,
+            TinyVec::Heap(_) => true,
+        }
+    }
+
+    #[inline]
+    pub fn is_inline(&self) -> bool
+        ensures { result ≡ not (specs.on_heap self.now) }
+    {
+        !self.is_heap()
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures is { result ≡ length (specs.elements self.now) }
+        ensures inline { specs.on_heap self.now ≡ false → result ≤ specs.room CAP }
+    {
+        match self {
+            TinyVec::Inline(items) => items.len(),
+            TinyVec::Heap(items) => items.len(),
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length (specs.elements self.now)) 0 }
+    {
+        self.len() == 0
+    }
+
+    /// How many elements fit before it needs more memory.
+    #[inline]
+    pub fn capacity(&self) -> usize
+        ensures fits { length (specs.elements self.now) ≤ result }
+        ensures inline { specs.on_heap self.now ≡ false → result ≡ specs.room CAP }
+    {
+        match self {
+            TinyVec::Inline(items) => items.capacity(),
+            TinyVec::Heap(items) => items.capacity(),
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[T]
+        ensures { result.now ≡ specs.elements self.now }
+    {
+        match self {
+            TinyVec::Inline(items) => items.as_slice(),
+            TinyVec::Heap(items) => items.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn as_mut_slice(&mut self) -> &mut [T]
+        ensures before { result.old ≡ specs.elements self.old }
+        ensures after { specs.elements self.new ≡ result.new }
+        ensures place { specs.on_heap self.new ≡ specs.on_heap self.old }
+    {
+        match self {
+            TinyVec::Inline(items) => items.as_mut_slice(),
+            TinyVec::Heap(items) => items.as_mut_slice(),
+        }
+    }
+
+    /// The first `len` values of the array are the elements. It panics if there is no room for so many.
+    #[inline]
+    pub fn from_array_len(array: [T; CAP], len: usize) -> TinyVec<T, CAP>
+    where
+        T: Drop,
+        ensures elements { specs.elements result ≡ take len array }
+        ensures place { specs.on_heap result ≡ false }
+        ensures fits { len ≤ specs.room CAP }
+        panics_only_if { specs.room CAP < len ⊎ bounds-panic }
+    {
+        TinyVec::Inline(ArrayVec::from_array_len(array, len))
+    }
+
+    /// The same, but it gives the array back if there is no room.
+    #[inline]
+    pub fn try_from_array_len(array: [T; CAP], len: usize) -> Result<TinyVec<T, CAP>, [T; CAP]>
+        ensures {
+            elim result [
+                | Ok made ↦
+                    len ≤ specs.room CAP × (specs.elements made ≡ take len array) × (specs.on_heap made ≡ false)
+                | Err same ↦ specs.room CAP < len × (same ≡ array)
+            ]
+        }
+    {
+        match ArrayVec::try_from_array_len(array, len) {
+            Ok(items) => Ok(TinyVec::Inline(items)),
+            Err(same) => Err(same),
+        }
+    }
+}
+
+impl<T: Default + Drop, const CAP: usize> TinyVec<T, CAP> {
+    #[inline]
+    pub fn new() -> TinyVec<T, CAP>
+        ensures elements { specs.elements result ≡ [] }
+        ensures place { specs.on_heap result ≡ false }
+    {
+        TinyVec::Inline(ArrayVec::new())
+    }
+
+    /// It is on the heap if the array has no room for so many elements.
+    #[inline]
+    pub fn with_capacity(capacity: usize) -> TinyVec<T, CAP>
+        ensures elements { specs.elements result ≡ [] }
+        ensures place { specs.on_heap result ≡ ltb (specs.room CAP) capacity }
+    {
+        let items = ArrayVec::new();
+        if capacity <= items.capacity() {
+            return TinyVec::Inline(items);
+        }
+        TinyVec::Heap(Vec::with_capacity(capacity))
+    }
+
+    /// `len` default values.
+    #[inline]
+    pub fn with_initial_len(len: usize) -> TinyVec<T, CAP>
+        ensures elements { specs.vec.All (specs.elements result) T-Default.is_default }
+        ensures len { length (specs.elements result) ≡ len }
+        ensures place { specs.on_heap result ≡ ltb (specs.room CAP) len }
+    {
+        let mut made = TinyVec::new();
+        made.resize_with(len, || -> T ensures { T-Default.is_default result } { T::default() });
+        made
+    }
+
+    /// Takes the last element.
+    #[inline]
+    pub fn pop(&mut self) -> Option<T>
+        ensures last { result ≡ specs.get_elem? (specs.elements self.old) (length (specs.elements self.old) - 1) }
+        ensures rest {
+            specs.elements self.new ≡ take (length (specs.elements self.old) - 1) (specs.elements self.old)
+        }
+        ensures some { result ≡ None → length (specs.elements self.old) ≡ 0 }
+        ensures place { specs.on_heap self.new ≡ specs.on_heap self.old }
+    {
+        match self {
+            TinyVec::Inline(items) => items.pop(),
+            TinyVec::Heap(items) => items.pop(),
+        }
+    }
+
+    /// Removes the element at `index`, and moves the later ones down. It panics if there is none.
+    #[inline]
+    pub fn remove(&mut self, index: usize) -> T
+        ensures value { specs.slice.HasAt (specs.elements self.old) index result }
+        ensures rest {
+            specs.elements self.new ≡ take index (specs.elements self.old) ++ drop (index + 1) (specs.elements self.old)
+        }
+        ensures place { specs.on_heap self.new ≡ specs.on_heap self.old }
+        panics_only_if { length (specs.elements self.old) ≤ index ⊎ bounds-panic }
+    {
+        match self {
+            TinyVec::Inline(items) => items.remove(index),
+            TinyVec::Heap(items) => items.remove(index),
+        }
+    }
+
+    /// Removes the element at `index`, and puts the last one in its place. It panics if there is none.
+    #[inline]
+    pub fn swap_remove(&mut self, index: usize) -> T
+        ensures value { specs.slice.HasAt (specs.elements self.old) index result }
+        ensures rest { specs.elements self.new ≡ specs.vec.swap_remove (specs.elements self.old) index result }
+        ensures place { specs.on_heap self.new ≡ specs.on_heap self.old }
+        panics_only_if { length (specs.elements self.old) ≤ index ⊎ bounds-panic }
+    {
+        match self {
+            TinyVec::Inline(items) => items.swap_remove(index),
+            TinyVec::Heap(items) => items.swap_remove(index),
+        }
+    }
+
+    /// Drops all but the first `new_len` elements, from front to back.
+    #[inline]
+    pub fn truncate(&mut self, new_len: usize)
+        ensures keeps { specs.elements self.new ≡ take new_len (specs.elements self.old) }
+        ensures place { specs.on_heap self.new ≡ specs.on_heap self.old }
+        ensures drops { specs.vec.AllFrom new_len (specs.elements self.old) T-Drop.dropped }
+    {
+        match self {
+            TinyVec::Inline(items) => items.truncate(new_len),
+            TinyVec::Heap(items) => items.truncate(new_len),
+        }
+    }
+
+    #[inline]
+    pub fn clear(&mut self)
+        ensures empties { specs.elements self.new ≡ [] }
+        ensures place { specs.on_heap self.new ≡ specs.on_heap self.old }
+        ensures drops { specs.vec.All (specs.elements self.old) T-Drop.dropped }
+    {
+        self.truncate(0);
+    }
+
+    /// Keeps the elements that `keep` wants, in order.
+    #[inline]
+    pub fn retain<F: FnMut(&T) -> bool + Unconditional + Drop>(&mut self, keep: F)
+        ensures elements { specs.vec.Retains F-FnMut.post keep (specs.elements self.old) (specs.elements self.new) }
+        ensures place { specs.on_heap self.new ≡ specs.on_heap self.old }
+    {
+        match self {
+            TinyVec::Inline(items) => items.retain(keep),
+            TinyVec::Heap(items) => items.retain(keep),
+        }
+    }
+
+    /// The same, but `keep` may change the elements that it is asked about.
+    #[inline]
+    pub fn retain_mut<F: FnMut(&mut T) -> bool + Unconditional + Drop>(&mut self, keep: F)
+        ensures elements {
+            specs.retaining.RetainsChanged F-FnMut.post keep (specs.elements self.old) (specs.elements self.new)
+        }
+        ensures place { specs.on_heap self.new ≡ specs.on_heap self.old }
+    {
+        match self {
+            TinyVec::Inline(items) => items.retain_mut(keep),
+            TinyVec::Heap(items) => items.retain_mut(keep),
+        }
+    }
+
+    /// Removes and returns the elements from `at` on. It panics if `at` is past the end.
+    #[inline]
+    pub fn split_off(&mut self, at: usize) -> TinyVec<T, CAP>
+        ensures front { specs.elements self.new ≡ take at (specs.elements self.old) }
+        ensures rest { specs.elements result ≡ drop at (specs.elements self.old) }
+        ensures place { specs.on_heap self.new ≡ specs.on_heap self.old }
+        ensures rest_place { specs.on_heap result ≡ specs.on_heap self.old }
+        ensures inside { at ≤ length (specs.elements self.old) }
+        panics_only_if { length (specs.elements self.old) < at ⊎ bounds-panic }
+    {
+        match self {
+            TinyVec::Inline(items) => TinyVec::Inline(items.split_off(at)),
+            TinyVec::Heap(items) => TinyVec::Heap(items.split_off(at)),
+        }
+    }
+
+    /// Removes the elements in this range, and gives them in order. It panics unless the range fits.
+    ///
+    /// They are gone from here at once, and not only when the iterator is dropped.
+    #[inline]
+    pub fn drain<R: RangeBounds<usize> + Drop>(&mut self, range: R) -> TinyVecIterator<T, CAP>
+        ensures {
+            specs.bound.Picks (R-RangeBounds.starts_at range) (R-RangeBounds.ends_at range)
+              (length (specs.elements self.old))
+                λ start end.
+                  (result ≡ specs.slice.between (specs.elements self.old) start end)
+                  × (specs.elements self.new
+                      ≡ take start (specs.elements self.old) ++ drop end (specs.elements self.old))
+        }
+        ensures place { specs.on_heap self.new ≡ specs.on_heap self.old }
+        panics_only_if {
+            specs.bound.Misses (R-RangeBounds.starts_at range) (R-RangeBounds.ends_at range)
+              (length (specs.elements self.old)) (λ _ _. ⊤)
+            ⊎ R-RangeBounds.start_bound-allows this-call (record { now = range }) panic
+            ⊎ R-RangeBounds.end_bound-allows this-call (record { now = range }) panic
+            ⊎ R-Drop.drop-allows this-call range panic
+            ⊎ bounds-panic
+        }
+    {
+        let Range { start, end } = slice::range(range, ..self.len());
+        let count = end - start;
+        self.as_mut_slice().split_at_mut(start).1.rotate_left(count);
+        let kept = self.len() - count;
+        tiny_iter::iterate(self.split_off(kept))
+    }
+}

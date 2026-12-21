@@ -1,0 +1,309 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A list in two parts, the elements and the unused slots, and what each operation makes of them.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Vec use All, HasAt, swap_remove
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_drop, at_set_same, at_take, drop_next, has_some, take_next, written_next
+from Rattle.core.specs.Sequences.Array use Each
+from Rattle.core.specs.Sequences.Slice use Swaps, between
+from Rattle.tinyvec.specs use Frees
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop-set_of_lt, drop_left, get_elem?, get_elem?-eq-get_or, get_or,
+    length, lengths, set, take, take-append_of_le, take-set, take-set_of_le, take-take, take_left
+from native.Nat use min-eq_left
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  -- The two parts of a list whose first part has `n` elements.
+  pub front_of : {list front back : List A} {n : ℕ}
+      → list ≡ front ++ back → length front ≡ n → take n list ≡ front
+  front_of {front = front} {back = back} is size =
+      ap (λ m. take m _) (sym size) ∙ ap (take (length front)) is ∙ take_left front back
+
+  pub back_of : {list front back : List A} {n : ℕ}
+      → list ≡ front ++ back → length front ≡ n → drop n list ≡ back
+  back_of {front = front} {back = back} is size =
+      ap (λ m. drop m _) (sym size) ∙ ap (drop (length front)) is ∙ drop_left front back
+
+  pub back_at : (front back : List A) (n : ℕ) → n ≡ length front → get_elem? (front ++ back) n ≡ get_elem? back 0
+  back_at front back n is = at_back front back n 0 (omega only is)
+
+  pub after_next : (list : List A) (n : ℕ) → drop (n + 1) list ≡ drop 1 (drop n list)
+  after_next list n = sym (drop-drop 1 n list)
+
+  -- ---- A value in the slot after the elements
+
+  pub put_back : (list : List A) (n : ℕ) (v : A) → drop (n + 1) (set list n v) ≡ drop 1 (drop n list)
+  put_back list n v = drop-set_of_lt (n + 1) list n v omega ∙ after_next list n
+
+  -- The last value goes to the front.
+  turned : (xs : List A) (v : A) (run : List A) → run ≡ xs ++ [ v ]
+      → drop (length run - 1) run ++ take (length run - 1) run ≡ v ∷ xs
+  turned xs v run is =
+      let size : length xs ≡ length run - 1 = grind only (ap length is, lengths) in
+      ap (λ it. it ++ take (length run - 1) run) (back_of is size)
+      ∙ ap (λ it. v ∷ it) (front_of is size)
+
+  -- What `insert` leaves: the elements with the new one after them, turned from `i` on.
+  pub inserted : {new list : List A} (n i : ℕ) (v : A)
+      → i ≤ n → n < length list
+      → {run : List A} → run ≡ drop i (take (n + 1) (set list n v))
+      → new ≡ (take i (take (n + 1) (set list n v)) ++ (drop (length run - 1) run ++ take (length run - 1) run))
+          ++ drop (n + 1) (set list n v)
+      → (take (n + 1) new ≡ take i (take n list) ++ (v ∷ drop i (take n list)))
+        × (drop (n + 1) new ≡ drop 1 (drop n list))
+  inserted {new = new} {list = list} n i v inside fits {run = run} is_run is =
+      let items = take n list in
+      let size : length items ≡ n = grind only (lengths, fits) in
+      let low : i ≤ length items = omega only (size, inside) in
+      let front : take i (take (n + 1) (set list n v)) ≡ take i items =
+        ap (take i) (written_next list n v fits) ∙ take-append_of_le i items [ v ] low in
+      let turn = turned (drop i items) v run (
+        is_run ∙ ap (drop i) (written_next list n v fits) ∙ drop-append_of_le i items [ v ] low) in
+      let whole : new ≡ (take i items ++ (v ∷ drop i items)) ++ drop 1 (drop n list) =
+        is
+        ∙ ap (λ it. (it ++ (drop (length run - 1) run ++ take (length run - 1) run))
+            ++ drop (n + 1) (set list n v)) front
+        ∙ ap (λ it. (take i items ++ it) ++ drop (n + 1) (set list n v)) turn
+        ∙ ap (λ it. (take i items ++ (v ∷ drop i items)) ++ it) (put_back list n v) in
+      let count : length (take i items ++ (v ∷ drop i items)) ≡ n + 1 = grind only (lengths, size, inside) in
+      (front_of whole count, back_of whole count)
+
+  -- ---- A default value in the last slot
+
+  pub all_one : {P : A → Type 0} (x : A) → P x → All [ x ] P
+  all_one {P = P} x good zero _ here = subst P (some-injective _ _ here) good
+  all_one _ _ (suc _) _ here = absurd (grind only here)
+
+  pub all_joined : {P : A → Type 0} (one two : List A) → All one P → All two P → All (one ++ two) P
+  all_joined [] _ _ both i x found = both i x found
+  all_joined (_ ∷ _) _ first _ zero x found = first 0 x found
+  all_joined {P = P} (_ ∷ rest) two first both (suc i) x found =
+      all_joined {P = P} rest two (λ j. first (suc j)) both i x found
+
+  pub freed_one : {is_default : A → Type 0} {spare after : List A} (left : A)
+      → is_default left → after ≡ left ∷ spare → Frees is_default 1 spare after
+  freed_one {is_default = is_default} left good is = ([ left ], refl, all_one {P = is_default} left good, is)
+
+  pub in_front : (list : List A) (n i : ℕ) → i < n → {x : A} → HasAt list i x → HasAt (take n list) i x
+  in_front list n i below found = at_take list n i below ∙ found
+
+  pub take_twice : (list : List A) (n m : ℕ) → m ≤ n → take m (take n list) ≡ take m list
+  take_twice list n m less = take-take m n list ∙ ap (λ k. take k list) (min-eq_left less)
+
+  pub last_back : (list : List A) (n : ℕ) (left : A) → 0 < n → n ≤ length list
+      → drop (n - 1) (set list (n - 1) left) ≡ left ∷ drop n list
+  last_back list n left some_left fits =
+      let next : n - 1 + 1 ≡ n = omega only some_left in
+      drop_next (set list (n - 1) left) (n - 1)
+          (at_set_same list (n - 1) left (omega only (some_left, fits)))
+      ∙ ap (λ m. left ∷ drop m (set list (n - 1) left)) next
+      ∙ ap (λ it. left ∷ it) (drop-set_of_lt n list (n - 1) left (omega only some_left))
+
+  pub popped : (list : List A) (n : ℕ) (left : A)
+      → take (n - 1) (set list (n - 1) left) ≡ take (n - 1) (take n list)
+  popped list n left =
+      take-set_of_le (n - 1) list (n - 1) left omega ∙ sym (take_twice list n (n - 1) omega)
+
+  -- What `remove` leaves: the elements with a default value at `i`, turned from there on.
+  pub removed : {new list : List A} (n i : ℕ) (left : A)
+      → i < n → n ≤ length list
+      → {run : List A} → run ≡ drop i (take n (set list i left))
+      → new ≡ (take i (take n (set list i left)) ++ (drop 1 run ++ take 1 run)) ++ drop n (set list i left)
+      → (take (n - 1) new ≡ take i (take n list) ++ drop (i + 1) (take n list))
+        × (drop (n - 1) new ≡ left ∷ drop n list)
+  removed {new = new} {list = list} n i left inside fits {run = run} is_run is =
+      let items = take n list in
+      let size : length items ≡ n = grind only (lengths, fits) in
+      let low : i < length items = omega only (size, inside) in
+      let own : take n (set list i left) ≡ set items i left = take-set n list i left in
+      let turn : run ≡ left ∷ drop (i + 1) items =
+        is_run ∙ ap (drop i) own ∙ drop_next (set items i left) i (at_set_same items i left low)
+        ∙ ap (λ it. left ∷ it) (drop-set_of_lt (i + 1) items i left omega) in
+      let front = take i items in
+      let later = drop (i + 1) items in
+      let rest = drop n list in
+      let whole : new ≡ (front ++ later) ++ (left ∷ rest) =
+        is
+        ∙ ap (λ it. (take i it ++ (drop 1 run ++ take 1 run)) ++ drop n (set list i left)) own
+        ∙ ap (λ it. (it ++ (drop 1 run ++ take 1 run)) ++ drop n (set list i left))
+            (take-set_of_le i items i left omega)
+        ∙ ap (λ it. (front ++ (drop 1 it ++ take 1 it)) ++ drop n (set list i left)) turn
+        ∙ ap (λ it. (front ++ (later ++ [ left ])) ++ it) (drop-set_of_lt n list i left inside)
+        ∙ ap (λ it. it ++ rest) (sym (append_assoc front later [ left ]))
+        ∙ append_assoc (front ++ later) [ left ] rest in
+      let count : length (front ++ later) ≡ n - 1 = grind only (lengths, size, inside) in
+      (front_of whole count, back_of whole count)
+
+  -- What `swap_remove` leaves.
+  pub swapped_last : (list : List A) (n i : ℕ) (left x : A) → i ≡ n - 1 → n ≤ length list
+      → take (n - 1) (set list (n - 1) left) ≡ swap_remove (take n list) i x
+  swapped_last list n i left x is fits =
+      let items = take n list in
+      let last : length items - 1 ≡ n - 1 = grind only (lengths, fits) in
+      popped list n left
+      ∙ sym (ap (λ m. take m (set items i (get_or items (length items - 1) x))) last
+          ∙ take-set_of_le (n - 1) items i _ (omega only is))
+
+  pub swapped : (list : List A) (n i : ℕ) (left x last : A) → i < n - 1 → n ≤ length list
+      → HasAt list (n - 1) last
+      → (take (n - 1) (set (set list (n - 1) left) i last) ≡ swap_remove (take n list) i x)
+        × (drop (n - 1) (set (set list (n - 1) left) i last) ≡ left ∷ drop n list)
+  swapped list n i left x last inside fits found =
+      let items = take n list in
+      let size : length items - 1 ≡ n - 1 = grind only (lengths, fits) in
+      let put = get_or items (length items - 1) x in
+      let is_put : last ≡ put = some-injective _ _ (
+        sym (in_front list n (n - 1) (omega only inside) found)
+        ∙ ap (get_elem? items) (sym size)
+        ∙ get_elem?-eq-get_or items x (grind only (lengths, fits, inside))) in
+      (take-set (n - 1) (set list (n - 1) left) i last
+        ∙ ap (λ it. set it i last) (popped list n left)
+        ∙ ap (set (take (n - 1) items) i) is_put
+        ∙ sym (take-set (n - 1) items i put)
+        ∙ ap (λ m. take m (set items i put)) (sym size),
+        drop-set_of_lt (n - 1) (set list (n - 1) left) i last inside
+        ∙ last_back list n left (omega only inside) fits)
+
+  -- ---- Default values from one index up to another
+
+  set_middle : (front : List A) (old new : A) (back : List A)
+      → set (front ++ (old ∷ back)) (length front) new ≡ front ++ (new ∷ back)
+  set_middle [] _ _ _ = refl
+  set_middle (x ∷ front) old new back = ap (λ it. x ∷ it) (set_middle front old new back)
+
+  pub set_after : (front : List A) (old new : A) (back : List A) {n : ℕ} → length front ≡ n
+      → set (front ++ (old ∷ back)) n new ≡ (front ++ [ new ]) ++ back
+  set_after front old new back size =
+      ap (λ k. set (front ++ (old ∷ back)) k new) (sym size)
+      ∙ set_middle front old new back ∙ sym (append_assoc front [ new ] back)
+
+  -- One more slot has a default value.
+  pub reset_next : (list : List A) (start i : ℕ) (left : A) (freed : List A) {now : List A}
+      → start ≤ i → i < length list → length freed ≡ i - start
+      → now ≡ take start list ++ freed ++ drop i list
+      → set now i left ≡ take start list ++ (freed ++ [ left ]) ++ drop (i + 1) list
+  reset_next list start i left freed low fits size is =
+      let (old, found) = has_some list i fits in
+      let front = take start list ++ freed in
+      let count : i ≡ length front = grind only (lengths, low, fits, size) in
+      ap (λ it. set it i left) (
+        is ∙ ap (λ it. front ++ it) (drop_next list i found))
+      ∙ ap (λ k. set (front ++ (old ∷ drop (i + 1) list)) k left) count
+      ∙ set_middle front old left (drop (i + 1) list)
+      ∙ sym (append_assoc front [ left ] (drop (i + 1) list))
+      ∙ ap (λ it. it ++ drop (i + 1) list) (append_assoc (take start list) freed [ left ])
+
+  -- The next slot is written, and the later ones are as they were.
+  pub write_next : (orig front : List A) (i : ℕ) (x : A) {now : List A}
+      → length front ≡ i → i < length orig
+      → now ≡ front ++ drop i orig
+      → set now i x ≡ (front ++ [ x ]) ++ drop (i + 1) orig
+  write_next orig front i x size fits is =
+      let (old, found) = has_some orig i fits in
+      ap (λ it. set it i x) (is ∙ ap (λ it. front ++ it) (drop_next orig i found))
+      ∙ set_after front old x (drop (i + 1) orig) size
+
+  -- What is there, before it is written.
+  pub next_is : (orig front : List A) (i : ℕ) {now : List A} {x : A}
+      → length front ≡ i → now ≡ front ++ drop i orig → HasAt now i x → HasAt orig i x
+  next_is orig front i size is found =
+      sym (sym found ∙ ap (λ it. get_elem? it i) is ∙ back_at front (drop i orig) i (sym size) ∙ at_drop orig i)
+
+  -- ---- Lists of default values
+
+  at_dropped : (list : List A) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+  at_dropped list zero i = ap (get_elem? list) omega
+  at_dropped [] (suc _) _ = refl
+  at_dropped (x ∷ rest) (suc n) i =
+      let later : suc (n + i) ≡ suc n + i = omega in
+      at_dropped rest n i ∙ ap (get_elem? (x ∷ rest)) later
+
+  pub all_taken : {P : A → Type 0} (list : List A) (n : ℕ) → All list P → All (take n list) P
+  all_taken list n each i x found =
+      let inside : i < n = grind only (at_bound (take n list) i found, lengths) in
+      each i x (sym (at_take list n i inside) ∙ found)
+
+  pub all_dropped : {P : A → Type 0} (list : List A) (n : ℕ) → All list P → All (drop n list) P
+  all_dropped list n each i x found =
+      each (n + i) x (sym (at_dropped list n i) ∙ found)
+
+  pub from_each : {P : A → Type 0} (list : List A) → Each P list → All list P
+  from_each [] _ _ _ found = absurd (grind only found)
+  from_each {P = P} (x ∷ _) (first, _) zero _ found = subst P (some-injective _ _ found) first
+  from_each {P = P} (_ ∷ rest) (_, later) (suc i) x found = from_each {P = P} rest later i x found
+
+  -- ---- Keeping some
+
+  -- The element after the default values changes places with the first of them.
+  pub swap_next : {P : A → Type 0} (front freed rest : List A) (x : A) (kept index : ℕ) {now new : List A}
+      → now ≡ (front ++ freed) ++ (x ∷ rest)
+      → length front ≡ kept → length freed ≡ index - kept → kept ≤ index → All freed P
+      → Swaps (record { old = now; new = new }) kept index
+      → (after : List A) × (length after ≡ index - kept) × All after P
+        × (new ≡ ((front ++ [ x ]) ++ after) ++ rest)
+  swap_next front [] rest x kept index {now = now} is size none_freed low _ (y, z, at_kept, at_index, swapped) =
+      let same : index ≡ kept = omega only (none_freed, low) in
+      let start : now ≡ front ++ (x ∷ rest) = is ∙ append_assoc front [] (x ∷ rest) in
+      let here : HasAt now kept x =
+        ap (λ it. get_elem? it kept) start ∙ back_at front (x ∷ rest) kept (sym size) in
+      let is_y : y ≡ x = some-injective _ _ (sym at_kept ∙ here) in
+      let is_z : z ≡ x = some-injective _ _ (sym at_index ∙ ap (get_elem? now) same ∙ here) in
+      let stays : (w v : A) → set (front ++ (v ∷ rest)) kept w ≡ front ++ (w ∷ rest) =
+        λ w v. ap (λ k. set (front ++ (v ∷ rest)) k w) (sym size) ∙ set_middle front v w rest in
+      ([], none_freed, (λ _ _ never. absurd (grind only never)),
+        swapped
+        ∙ ap (λ k. set (set now kept z) k y) same
+        ∙ ap (λ it. set (set it kept z) kept y) start
+        ∙ ap (λ it. set it kept y) (stays z x)
+        ∙ stays y z
+        ∙ ap (λ it. front ++ (it ∷ rest)) is_y
+        ∙ sym (append_assoc (front ++ [ x ]) [] rest ∙ append_assoc front [ x ] rest))
+  swap_next {P = P} front (d ∷ freed) rest x kept index {now = now} is size count low good
+      (y, z, at_kept, at_index, swapped) =
+      let back = freed ++ (x ∷ rest) in
+      let start : now ≡ front ++ (d ∷ back) = is ∙ append_assoc front (d ∷ freed) (x ∷ rest) in
+      let is_y : y ≡ d = some-injective _ _ (
+        sym at_kept ∙ ap (λ it. get_elem? it kept) start ∙ back_at front (d ∷ back) kept (sym size)) in
+      let whole_front : length (front ++ (d ∷ freed)) ≡ index = grind only (lengths, size, count, low) in
+      let is_z : z ≡ x = some-injective _ _ (
+        sym at_index ∙ ap (λ it. get_elem? it index) is
+        ∙ back_at (front ++ (d ∷ freed)) (x ∷ rest) index (sym whole_front)) in
+      let then_front : length (front ++ (x ∷ freed)) ≡ index = grind only (lengths, whole_front) in
+      (freed ++ [ d ], grind only (lengths, count),
+        all_joined {P = P} freed [ d ] (λ i. good (suc i)) (all_one {P = P} d (good 0 d refl)),
+        swapped
+        ∙ ap (λ it. set (set it kept z) index y) start
+        ∙ ap (λ k. set (set (front ++ (d ∷ back)) k z) index y) (sym size)
+        ∙ ap (λ it. set it index y) (set_middle front d z back)
+        ∙ ap (λ it. set (front ++ (it ∷ back)) index y) is_z
+        ∙ ap (λ it. set it index y) (sym (append_assoc front (x ∷ freed) (x ∷ rest)))
+        ∙ ap (λ k. set ((front ++ (x ∷ freed)) ++ (x ∷ rest)) k y) (sym then_front)
+        ∙ set_middle (front ++ (x ∷ freed)) x y rest
+        ∙ ap (λ it. (front ++ (x ∷ freed)) ++ (it ∷ rest)) is_y
+        ∙ sym (append_assoc (front ++ (x ∷ freed)) [ d ] rest)
+        ∙ ap (λ it. it ++ rest) (
+            append_assoc front (x ∷ freed) [ d ] ∙ sym (append_assoc front [ x ] (freed ++ [ d ]))))
+
+  -- ---- The elements from `start` up to `end`
+
+  pub first_of : (list : List A) (start end : ℕ) (left : A) {x : A} → start < end → HasAt list start x
+      → between list start end ≡ x ∷ between (set list start left) (start + 1) end
+  first_of list start end left {x = x} inside found =
+      drop_next (take end list) start (at_take list end start inside ∙ found)
+      ∙ ap (λ it. x ∷ it) (
+          sym (drop-set_of_lt (start + 1) (take end list) start left omega)
+          ∙ ap (drop (start + 1)) (sym (take-set end list start left)))
+
+  pub last_of : (list : List A) (start end last : ℕ) (left : A) {x : A}
+      → start < end → end ≤ length list → last ≡ end - 1 → HasAt list last x
+      → between list start end ≡ between (set list last left) start last ++ [ x ]
+  last_of list start end last left {x = x} inside fits is_last found =
+      ap (λ n. drop start (take n list)) {x = end} {y = last + 1} (omega only (is_last, inside))
+      ∙ ap (drop start) (take_next list last found)
+      ∙ drop-append_of_le start (take last list) [ x ] (grind only (lengths, is_last, inside, fits))
+      ∙ ap (λ it. drop start it ++ [ x ]) (sym (take-set_of_le last list last left omega))

@@ -1,0 +1,383 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A vector in a slice that it borrows. The slice's length is its capacity.
+
+use crate::runs;
+use std::marker::{Model, Unconditional};
+use std::mem;
+
+/// The first `len` slots of the slice are its elements. When it goes out of scope, the slice holds them, and then what
+/// the unused slots held.
+pub struct SliceVec<'s, T> {
+    slots: &'s mut [T],
+    len: usize,
+    ghost fits: { len ≤ length slots.old },
+}
+
+impl<'s, T> Model for SliceVec<'s, T> {
+    ghost Value = { specs.Lent T };
+    ghost SliceVec = {
+        λ slots len. record { items = take len slots.old; spare = drop len slots.old; ends = slots.new }
+    };
+}
+
+impl<'s, level m, T> Drop<m> for SliceVec<'s, T> {
+    ghost dropped = { λ it. Lift {0, m} (it.ends ≡ specs.lent_slots it) };
+
+    #[inline]
+    fn drop(&mut self) {}
+}
+
+impl<'s, T> SliceVec<'s, T> {
+    /// The first `len` values of the slice are the elements. It panics if there are fewer.
+    #[inline]
+    pub fn from_slice_len(data: &'s mut [T], len: usize) -> SliceVec<'s, T>
+        ensures items { result.items ≡ take len data.old }
+        ensures spare { result.spare ≡ drop len data.old }
+        ensures lent { result.ends ≡ data.new }
+        ensures fits { len ≤ length data.old }
+        panics_only_if { length data.old < len }
+    {
+        if len > data.len() {
+            panic!("SliceVec::from_slice_len> length exceeds capacity");
+        }
+        SliceVec { slots: data, len }
+    }
+
+    /// The same, but it gives `None` if there are fewer.
+    #[inline]
+    pub fn try_from_slice_len(data: &'s mut [T], len: usize) -> Option<SliceVec<'s, T>>
+        ensures {
+            elim result [
+                | Some made ↦
+                    len ≤ length data.old × (made.items ≡ take len data.old) × (made.spare ≡ drop len data.old)
+                    × (made.ends ≡ data.new)
+                | None ↦ length data.old < len × (data.new ≡ data.old)
+            ]
+        }
+    {
+        if len > data.len() {
+            return None;
+        }
+        Some(SliceVec { slots: data, len })
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures is { result ≡ length self.now.items }
+    {
+        self.len
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.items) 0 }
+    {
+        self.len == 0
+    }
+
+    /// The slice's length.
+    #[inline]
+    pub fn capacity(&self) -> usize
+        ensures is { result ≡ length (specs.lent_slots self.now) }
+        ensures room { result ≡ length self.now.items + length self.now.spare }
+    {
+        self.slots.len()
+    }
+
+    #[inline]
+    pub fn is_full(&self) -> bool
+        ensures { result ≡ eqb (length self.now.spare) 0 }
+    {
+        self.len == self.slots.len()
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[T]
+        ensures { result.now ≡ self.now.items }
+    {
+        self.slots.split_at(self.len).0
+    }
+
+    #[inline]
+    pub fn as_mut_slice(&mut self) -> &mut [T]
+        ensures before { result.old ≡ self.old.items }
+        ensures after { self.new.items ≡ result.new }
+        ensures spare { self.new.spare ≡ self.old.spare }
+        ensures lent { self.new.ends ≡ self.old.ends }
+    {
+        self.slots.split_at_mut(self.len).0
+    }
+
+    /// The whole slice, with what the unused slots hold.
+    #[inline]
+    pub fn as_inner(&self) -> &[T]
+        ensures { result.now ≡ specs.lent_slots self.now }
+    {
+        self.slots
+    }
+
+    /// The same, to change it. The vector's length stays as it is.
+    #[inline]
+    pub fn as_mut_inner(&mut self) -> &mut [T]
+        ensures before { result.old ≡ specs.lent_slots self.old }
+        ensures items { self.new.items ≡ take (length self.old.items) result.new }
+        ensures spare { self.new.spare ≡ drop (length self.old.items) result.new }
+        ensures lent { self.new.ends ≡ self.old.ends }
+    {
+        self.slots
+    }
+
+    /// What the unused slots hold.
+    #[inline]
+    pub fn grab_spare_slice(&self) -> &[T]
+        ensures { result.now ≡ self.now.spare }
+    {
+        self.slots.split_at(self.len).1
+    }
+
+    #[inline]
+    pub fn grab_spare_slice_mut(&mut self) -> &mut [T]
+        ensures before { result.old ≡ self.old.spare }
+        ensures after { self.new.spare ≡ result.new }
+        ensures items { self.new.items ≡ self.old.items }
+        ensures lent { self.new.ends ≡ self.old.ends }
+    {
+        self.slots.split_at_mut(self.len).1
+    }
+
+    /// Makes the first `new_len` slots the elements, whatever they hold. It panics if there are fewer.
+    #[inline]
+    pub fn set_len(&mut self, new_len: usize)
+        ensures items { self.new.items ≡ take new_len (specs.lent_slots self.old) }
+        ensures spare { self.new.spare ≡ drop new_len (specs.lent_slots self.old) }
+        ensures lent { self.new.ends ≡ self.old.ends }
+        ensures fits { new_len ≤ length (specs.lent_slots self.old) }
+        panics_only_if { length (specs.lent_slots self.old) < new_len }
+    {
+        if new_len > self.slots.len() {
+            panic!("SliceVec::set_len> new length exceeds capacity");
+        }
+        self.len = new_len;
+    }
+
+    /// Adds an element at the end. It panics if there is no room.
+    #[inline]
+    pub fn push(&mut self, value: T)
+    where
+        T: Drop,
+        ensures adds { self.new.items ≡ self.old.items ++ [ value ] }
+        ensures spare { self.new.spare ≡ drop 1 self.old.spare }
+        ensures lent { self.new.ends ≡ self.old.ends }
+        ensures had_room { 0 < length self.old.spare }
+        panics_only_if { (length self.old.spare ≡ 0) ⊎ bounds-panic }
+    {
+        if self.len >= self.slots.len() {
+            panic!("SliceVec::push> capacity overflow");
+        }
+        runs::push(self.slots, self.len, value);
+        self.len += 1;
+    }
+
+    /// Puts an element before the one at `index`. It panics if `index` is past the end, or if there is no room.
+    #[inline]
+    pub fn insert(&mut self, index: usize, value: T)
+    where
+        T: Drop,
+        ensures adds { self.new.items ≡ take index self.old.items ++ (value ∷ drop index self.old.items) }
+        ensures spare { self.new.spare ≡ drop 1 self.old.spare }
+        ensures lent { self.new.ends ≡ self.old.ends }
+        ensures had_room { index ≤ length self.old.items × 0 < length self.old.spare }
+        panics_only_if { length self.old.items < index ⊎ (length self.old.spare ≡ 0) ⊎ bounds-panic }
+    {
+        if index > self.len {
+            panic!("SliceVec::insert> index is out of bounds");
+        }
+        if self.len >= self.slots.len() {
+            panic!("SliceVec::insert> capacity overflow");
+        }
+        runs::insert(self.slots, self.len, index, value);
+        self.len += 1;
+    }
+
+    /// Adds clones of `items` at the end. It panics if there is no room for them.
+    #[inline]
+    pub fn extend_from_slice(&mut self, items: &[T])
+    where
+        T: Clone + Drop,
+        ensures adds { specs.clone.Appends T-Clone.is_clone self.old.items items.now self.new.items }
+        ensures spare { self.new.spare ≡ drop (length items.now) self.old.spare }
+        ensures lent { self.new.ends ≡ self.old.ends }
+        ensures had_room { length items.now ≤ length self.old.spare }
+        panics_only_if { length self.old.spare < length items.now ⊎ bounds-panic }
+    {
+        if items.len() > self.slots.len() - self.len {
+            panic!("SliceVec::extend_from_slice> total length exceeds capacity");
+        }
+        runs::extend(self.slots, self.len, items);
+        self.len += items.len();
+    }
+
+    /// Splits it. The elements before `at` stay, and this vector is full then. The others are in the result, with all
+    /// unused slots. It panics if `at` is past the end.
+    #[inline]
+    pub fn split_off(&mut self, at: usize) -> SliceVec<'s, T>
+        ensures front { self.new.items ≡ take at self.old.items }
+        ensures full { self.new.spare ≡ [] }
+        ensures rest { result.items ≡ drop at self.old.items }
+        ensures rest_spare { result.spare ≡ self.old.spare }
+        ensures lent { self.old.ends ≡ self.new.ends ++ result.ends }
+        ensures inside { at ≤ length self.old.items }
+        panics_only_if { length self.old.items < at }
+    {
+        if at > self.len {
+            panic!("SliceVec::split_off> index is out of bounds");
+        }
+        let len = self.len - at;
+        self.len = 0;
+        let all = mem::replace(&mut self.slots, &mut []);
+        let (front, rest) = all.split_at_mut(at);
+        self.slots = front;
+        self.len = at;
+        SliceVec { slots: rest, len }
+    }
+}
+
+impl<'s, T: Default + Drop> SliceVec<'s, T> {
+    /// Takes the last element, and leaves a default value in its slot.
+    #[inline]
+    pub fn pop(&mut self) -> Option<T>
+        ensures last { result ≡ specs.get_elem? self.old.items (length self.old.items - 1) }
+        ensures rest { self.new.items ≡ take (length self.old.items - 1) self.old.items }
+        ensures some { result ≡ None → length self.old.items ≡ 0 }
+        ensures spare {
+            specs.Frees T-Default.is_default (min 1 (length self.old.items)) self.old.spare self.new.spare
+        }
+        ensures lent { self.new.ends ≡ self.old.ends }
+    {
+        if self.len == 0 {
+            return None;
+        }
+        let last = runs::pop(self.slots, self.len);
+        self.len -= 1;
+        Some(last)
+    }
+
+    /// Removes the element at `index`, and moves the later ones down. It panics if there is none.
+    #[inline]
+    pub fn remove(&mut self, index: usize) -> T
+        ensures value { specs.slice.HasAt self.old.items index result }
+        ensures rest { self.new.items ≡ take index self.old.items ++ drop (index + 1) self.old.items }
+        ensures spare { specs.Frees T-Default.is_default 1 self.old.spare self.new.spare }
+        ensures lent { self.new.ends ≡ self.old.ends }
+        panics_only_if { length self.old.items ≤ index ⊎ bounds-panic }
+    {
+        if index >= self.len() {
+            panic!("SliceVec::remove> index is out of bounds");
+        }
+        let value = runs::remove(self.slots, self.len, index);
+        self.len -= 1;
+        value
+    }
+
+    /// Removes the element at `index`, and puts the last one in its place. It panics if there is none.
+    #[inline]
+    pub fn swap_remove(&mut self, index: usize) -> T
+        ensures value { specs.slice.HasAt self.old.items index result }
+        ensures rest { self.new.items ≡ specs.vec.swap_remove self.old.items index result }
+        ensures spare { specs.Frees T-Default.is_default 1 self.old.spare self.new.spare }
+        ensures lent { self.new.ends ≡ self.old.ends }
+        panics_only_if { length self.old.items ≤ index ⊎ bounds-panic }
+    {
+        if index >= self.len() {
+            panic!("SliceVec::swap_remove> index is out of bounds");
+        }
+        let value = runs::swap_remove(self.slots, self.len, index);
+        self.len -= 1;
+        value
+    }
+
+    /// Drops all but the first `len` elements, from front to back, and leaves default values in their slots.
+    #[inline]
+    pub fn truncate(&mut self, new_len: usize)
+        ensures keeps { self.new.items ≡ take new_len self.old.items }
+        ensures spare {
+            specs.Frees T-Default.is_default (length self.old.items - new_len) self.old.spare self.new.spare
+        }
+        ensures drops { specs.vec.AllFrom new_len self.old.items T-Drop.dropped }
+        ensures lent { self.new.ends ≡ self.old.ends }
+    {
+        let len = self.len;
+        if new_len >= len {
+            return;
+        }
+        runs::truncate(self.slots, len, new_len);
+        self.len = new_len;
+    }
+
+    /// Drops all elements. Each of their slots has a default value then.
+    #[inline]
+    pub fn clear(&mut self)
+        ensures empties { self.new.items ≡ [] }
+        ensures spare {
+            specs.Frees T-Default.is_default (length self.old.items) self.old.spare self.new.spare
+        }
+        ensures drops { specs.vec.All self.old.items T-Drop.dropped }
+        ensures lent { self.new.ends ≡ self.old.ends }
+    {
+        self.truncate(0);
+    }
+
+    /// Moves all of `other`'s elements to the end. It panics if there is no room for them.
+    #[inline]
+    pub fn append(&mut self, other: &mut SliceVec<'_, T>)
+        ensures gains { self.new.items ≡ self.old.items ++ other.old.items }
+        ensures spare { self.new.spare ≡ drop (length other.old.items) self.old.spare }
+        ensures lent { self.new.ends ≡ self.old.ends }
+        ensures empties { other.new.items ≡ [] }
+        ensures other_spare {
+            specs.Frees T-Default.is_default (length other.old.items) other.old.spare other.new.spare
+        }
+        ensures other_lent { other.new.ends ≡ other.old.ends }
+        ensures had_room { length other.old.items ≤ length self.old.spare }
+        panics_only_if { length self.old.spare < length other.old.items ⊎ bounds-panic }
+    {
+        if other.len > self.slots.len() - self.len {
+            panic!("SliceVec::append> total length exceeds capacity");
+        }
+        runs::move_in(self.slots, self.len, other.slots, other.len);
+        self.len += other.len;
+        other.len = 0;
+    }
+
+    /// Keeps the elements that `keep` wants, in order. It drops the others, and leaves default values.
+    #[inline]
+    pub fn retain<F: FnMut(&T) -> bool + Unconditional + Drop>(&mut self, keep: F)
+        ensures items { specs.vec.Retains F-FnMut.post keep self.old.items self.new.items }
+        ensures spare {
+            specs.Frees T-Default.is_default (length self.old.items - length self.new.items) self.old.spare
+              self.new.spare
+        }
+        ensures lent { self.new.ends ≡ self.old.ends }
+    {
+        self.len = runs::retain(self.slots, self.len, keep);
+    }
+}
+
+impl<'s, T: Drop> SliceVec<'s, T> {
+    /// Adds all that the iterator gives. It panics if there is no room for them.
+    #[inline]
+    #[partial]
+    pub(crate) fn push_all<I: Iterator<Item = T> + Drop>(&mut self, mut items: I)
+        ensures {
+            (added : List T) × specs.iter.Drains I-Iterator.next_gives items added
+            × (self.new.items ≡ self.old.items ++ added)
+        }
+        ensures lent { self.new.ends ≡ self.old.ends }
+    {
+        while let Some(item) = items.next() {
+            self.push(item);
+        }
+    }
+}

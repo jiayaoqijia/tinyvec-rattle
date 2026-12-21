@@ -1,0 +1,148 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The traits of a `SliceVec`.
+
+use crate::SliceVec;
+use std::cmp::Ordering;
+use std::fmt::{self, Debug, Formatter};
+use std::hash::{Hash, Hasher};
+use std::ops::{DerefSlice, DerefSliceMut};
+use std::slice;
+
+impl<'s, T> DerefSlice for SliceVec<'s, T> {
+    type Elem = T;
+
+    ghost has_elements = { λ own elements. elements ≡ own.items };
+
+    #[inline]
+    fn deref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<'s, T> DerefSliceMut for SliceVec<'s, T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [T] {
+        self.as_mut_slice()
+    }
+}
+
+/// It has no capacity.
+impl<'s, T> Default for SliceVec<'s, T> {
+    ghost is_default = { λ it. (it.items ≡ []) × (it.spare ≡ []) };
+
+    #[inline]
+    fn default() -> SliceVec<'s, T> {
+        SliceVec::from_slice_len(&mut [], 0)
+    }
+}
+
+/// All values of the slice are elements.
+impl<'s, T> From<&'s mut [T]> for SliceVec<'s, T> {
+    ghost from_gives = { λ slots made. (made.items ≡ slots.old) × (made.spare ≡ []) × (made.ends ≡ slots.new) };
+
+    #[inline]
+    fn from(slots: &'s mut [T]) -> SliceVec<'s, T> {
+        let len = slots.len();
+        SliceVec::from_slice_len(slots, len)
+    }
+}
+
+impl<'s, T: PartialEq> PartialEq for SliceVec<'s, T> {
+    ghost eq = { λ x y. specs.cmp.list_eq T-PartialEq.eq x.items y.items };
+
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<'s, T: Eq> Eq for SliceVec<'s, T> {}
+
+impl<'s, T: PartialOrd> PartialOrd for SliceVec<'s, T> {
+    ghost partial_cmp = { λ x y. specs.cmp.list_partial_cmp T-PartialOrd.partial_cmp x.items y.items };
+
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        self.as_slice().partial_cmp(&other.as_slice())
+    }
+}
+
+impl<'s, T: Ord> Ord for SliceVec<'s, T> {
+    ghost cmp = { λ x y. specs.cmp.list_cmp T-Ord.cmp x.items y.items };
+
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_slice().cmp(&other.as_slice())
+    }
+}
+
+impl<'s, T: Hash> Hash for SliceVec<'s, T> {
+    ghost hash = { λ it. specs.hash.slice T-Hash.is_byte T-Hash.hash it.items };
+
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+impl<'s, T: Debug> Debug for SliceVec<'s, T> {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.as_slice().fmt(f)
+    }
+}
+
+impl<'a, 's, T> IntoIterator for &'a SliceVec<'s, T> {
+    type Item = &'a T;
+    type IntoIter = slice::Iter<'a, T>;
+
+    ghost into_iter_gives = { λ it made. made ≡ it.now.items };
+    ghost sized = { specs.counted λ it. it.now.items };
+
+    #[inline]
+    fn into_iter(self) -> slice::Iter<'a, T> {
+        self.as_slice().iter()
+    }
+}
+
+impl<'a, 's, T> IntoIterator for &'a mut SliceVec<'s, T> {
+    type Item = &'a mut T;
+    type IntoIter = slice::IterMut<'a, T>;
+
+    ghost into_iter_gives = {
+        λ it made.
+          specs.iter.LendsAll (record { old = it.old.items; new = it.new.items }) made × (it.new.spare ≡ it.old.spare)
+          × (it.new.ends ≡ it.old.ends)
+    };
+
+    #[inline]
+    fn into_iter(self) -> slice::IterMut<'a, T> {
+        self.as_mut_slice().iter_mut()
+    }
+}
+
+/// It panics if there is no room for all of them.
+impl<'s, T: Drop> Extend<T> for SliceVec<'s, T> {
+    ghost extend_one_gives = {
+        λ before item after.
+          (after.items ≡ before.items ++ [ item ]) × (after.spare ≡ drop 1 before.spare) × (after.ends ≡ before.ends)
+    };
+
+    #[inline]
+    #[partial]
+    fn extend<I>(&mut self, items: I)
+    where
+        I: IntoIterator<Item = T> + Drop,
+        I::IntoIter: Drop,
+    {
+        self.push_all(items.into_iter());
+    }
+
+    #[inline]
+    #[partial]
+    fn extend_one(collection: &mut SliceVec<'s, T>, item: T) {
+        collection.push(item);
+    }
+}

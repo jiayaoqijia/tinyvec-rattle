@@ -1,0 +1,157 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The laws of comparing and hashing. These vectors compare and hash as the lists of their elements. So the laws are
+-- those of lists, which Rattle's library proves.
+from RattleGenerated.Prelude use ThisTarget
+mod impl_proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+use Rattle.core.contracts {𝓁} as core
+use Rattle.core.specs.Lemmas.Traits.Cmp as laws
+use Rattle.core.specs.Lemmas.Traits.Hash as hash_laws
+use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_laws
+use Rattle.core.specs.Traits.Cmp as cmp
+use Rattle.core.specs.Traits.Hash as hash
+from Rattle.tinyvec.specs use Lent, Stored, Tiny, elements
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ---- ArrayVec
+
+mod _ (T : Type 0) (CAP : ℕ) (T-PartialEq : core.cmp-PartialEq-Members T) where
+  pub array_traits-impl-PartialEq-for-ArrayVec-T-CAP-laws :
+      cmp.IsPartialEquivalence λ (x y : Stored T). cmp.list_eq T-PartialEq.eq x.items y.items
+  array_traits-impl-PartialEq-for-ArrayVec-T-CAP-laws =
+      partial_laws.equal_on (λ it. it.items) (partial_laws.list_equal T-PartialEq.laws)
+
+  pub array_traits-impl-Eq-for-ArrayVec-T-CAP-laws : (T-Eq : core.cmp-Eq-Members T T-PartialEq)
+      → cmp.IsEquivalence λ (x y : Stored T). cmp.list_eq T-PartialEq.eq x.items y.items
+  array_traits-impl-Eq-for-ArrayVec-T-CAP-laws T-Eq =
+      laws.equal_on (λ it. it.items) (laws.list_equal T-Eq.laws)
+
+  pub array_traits-impl-PartialOrd-for-ArrayVec-T-CAP-laws : (T-PartialOrd : core.cmp-PartialOrd-Members T T-PartialEq)
+      → cmp.IsPartialOrder
+          (λ (x y : Stored T). cmp.list_eq T-PartialEq.eq x.items y.items)
+          (λ x y. cmp.list_partial_cmp T-PartialOrd.partial_cmp x.items y.items)
+  array_traits-impl-PartialOrd-for-ArrayVec-T-CAP-laws T-PartialOrd =
+      partial_laws.order_on (λ it. it.items) (partial_laws.list_order T-PartialOrd.laws)
+
+  pub array_traits-impl-Hash-for-ArrayVec-T-CAP-respects_eq : (T-Eq : core.cmp-Eq-Members T T-PartialEq)
+      (T-Hash : core.hash-Hash-Members T T-PartialEq T-Eq)
+      → hash_laws.Respects
+          (λ (x y : Stored T). cmp.list_eq T-PartialEq.eq x.items y.items)
+          (λ it. hash.slice T-Hash.is_byte T-Hash.hash it.items)
+  array_traits-impl-Hash-for-ArrayVec-T-CAP-respects_eq _ T-Hash =
+      hash_laws.of_part (cmp.list_eq T-PartialEq.eq) (hash.slice T-Hash.is_byte T-Hash.hash) (λ it. it.items)
+        (hash_laws.of_slices T-PartialEq.eq T-Hash.hash T-Hash.respects_eq T-Hash.is_byte)
+
+  mod _ (T-Eq : core.cmp-Eq-Members T T-PartialEq) (T-PartialOrd : core.cmp-PartialOrd-Members T T-PartialEq)
+      (T-Ord : core.cmp-Ord-Members T T-PartialEq T-Eq T-PartialOrd) where
+    pub array_traits-impl-Ord-for-ArrayVec-T-CAP-total :
+        cmp.IsTotalOrder λ (x y : Stored T). cmp.list_cmp T-Ord.cmp x.items y.items
+    array_traits-impl-Ord-for-ArrayVec-T-CAP-total = laws.total_on (λ it. it.items) (laws.list_total T-Ord.total)
+
+    pub array_traits-impl-Ord-for-ArrayVec-T-CAP-matches_partial_cmp : (x y : Stored T)
+        → cmp.list_partial_cmp T-PartialOrd.partial_cmp x.items y.items
+          ≡ some (cmp.list_cmp T-Ord.cmp x.items y.items)
+    array_traits-impl-Ord-for-ArrayVec-T-CAP-matches_partial_cmp =
+        λ x y. laws.list_partial T-Ord.matches_partial_cmp x.items y.items
+
+    pub array_traits-impl-Ord-for-ArrayVec-T-CAP-matches_eq : (x y : Stored T)
+        → cmp.list_eq T-PartialEq.eq x.items y.items ≡ cmp.is_eq (cmp.list_cmp T-Ord.cmp x.items y.items)
+    array_traits-impl-Ord-for-ArrayVec-T-CAP-matches_eq =
+        λ x y. laws.list_ties T-PartialEq.eq T-Ord.cmp T-Ord.matches_eq x.items y.items
+
+-- ---- TinyVec
+
+mod _ (T : Type 0) (CAP : ℕ) (T-PartialEq : core.cmp-PartialEq-Members T) where
+  pub tiny_traits-impl-PartialEq-for-TinyVec-T-CAP-laws :
+      cmp.IsPartialEquivalence λ (x y : Tiny T). cmp.list_eq T-PartialEq.eq (elements x) (elements y)
+  tiny_traits-impl-PartialEq-for-TinyVec-T-CAP-laws =
+      partial_laws.equal_on elements (partial_laws.list_equal T-PartialEq.laws)
+
+  pub tiny_traits-impl-Eq-for-TinyVec-T-CAP-laws : (T-Eq : core.cmp-Eq-Members T T-PartialEq)
+      → cmp.IsEquivalence λ (x y : Tiny T). cmp.list_eq T-PartialEq.eq (elements x) (elements y)
+  tiny_traits-impl-Eq-for-TinyVec-T-CAP-laws T-Eq =
+      laws.equal_on elements (laws.list_equal T-Eq.laws)
+
+  pub tiny_traits-impl-PartialOrd-for-TinyVec-T-CAP-laws : (T-PartialOrd : core.cmp-PartialOrd-Members T T-PartialEq)
+      → cmp.IsPartialOrder
+          (λ (x y : Tiny T). cmp.list_eq T-PartialEq.eq (elements x) (elements y))
+          (λ x y. cmp.list_partial_cmp T-PartialOrd.partial_cmp (elements x) (elements y))
+  tiny_traits-impl-PartialOrd-for-TinyVec-T-CAP-laws T-PartialOrd =
+      partial_laws.order_on elements (partial_laws.list_order T-PartialOrd.laws)
+
+  pub tiny_traits-impl-Hash-for-TinyVec-T-CAP-respects_eq : (T-Eq : core.cmp-Eq-Members T T-PartialEq)
+      (T-Hash : core.hash-Hash-Members T T-PartialEq T-Eq)
+      → hash_laws.Respects
+          (λ (x y : Tiny T). cmp.list_eq T-PartialEq.eq (elements x) (elements y))
+          (λ it. hash.slice T-Hash.is_byte T-Hash.hash (elements it))
+  tiny_traits-impl-Hash-for-TinyVec-T-CAP-respects_eq _ T-Hash =
+      hash_laws.of_part (cmp.list_eq T-PartialEq.eq) (hash.slice T-Hash.is_byte T-Hash.hash) elements
+        (hash_laws.of_slices T-PartialEq.eq T-Hash.hash T-Hash.respects_eq T-Hash.is_byte)
+
+  mod _ (T-Eq : core.cmp-Eq-Members T T-PartialEq) (T-PartialOrd : core.cmp-PartialOrd-Members T T-PartialEq)
+      (T-Ord : core.cmp-Ord-Members T T-PartialEq T-Eq T-PartialOrd) where
+    pub tiny_traits-impl-Ord-for-TinyVec-T-CAP-total :
+        cmp.IsTotalOrder λ (x y : Tiny T). cmp.list_cmp T-Ord.cmp (elements x) (elements y)
+    tiny_traits-impl-Ord-for-TinyVec-T-CAP-total = laws.total_on elements (laws.list_total T-Ord.total)
+
+    pub tiny_traits-impl-Ord-for-TinyVec-T-CAP-matches_partial_cmp : (x y : Tiny T)
+        → cmp.list_partial_cmp T-PartialOrd.partial_cmp (elements x) (elements y)
+          ≡ some (cmp.list_cmp T-Ord.cmp (elements x) (elements y))
+    tiny_traits-impl-Ord-for-TinyVec-T-CAP-matches_partial_cmp =
+        λ x y. laws.list_partial T-Ord.matches_partial_cmp (elements x) (elements y)
+
+    pub tiny_traits-impl-Ord-for-TinyVec-T-CAP-matches_eq : (x y : Tiny T)
+        → cmp.list_eq T-PartialEq.eq (elements x) (elements y) ≡ cmp.is_eq (cmp.list_cmp T-Ord.cmp (elements x) (elements y))
+    tiny_traits-impl-Ord-for-TinyVec-T-CAP-matches_eq =
+        λ x y. laws.list_ties T-PartialEq.eq T-Ord.cmp T-Ord.matches_eq (elements x) (elements y)
+
+-- ---- SliceVec
+
+mod _ (T : Type 0) (T-PartialEq : core.cmp-PartialEq-Members T) where
+  pub slice_traits-impl-PartialEq-for-SliceVec-s-T-laws :
+      cmp.IsPartialEquivalence λ (x y : Lent T). cmp.list_eq T-PartialEq.eq x.items y.items
+  slice_traits-impl-PartialEq-for-SliceVec-s-T-laws =
+      partial_laws.equal_on (λ it. it.items) (partial_laws.list_equal T-PartialEq.laws)
+
+  pub slice_traits-impl-Eq-for-SliceVec-s-T-laws : (T-Eq : core.cmp-Eq-Members T T-PartialEq)
+      → cmp.IsEquivalence λ (x y : Lent T). cmp.list_eq T-PartialEq.eq x.items y.items
+  slice_traits-impl-Eq-for-SliceVec-s-T-laws T-Eq =
+      laws.equal_on (λ it. it.items) (laws.list_equal T-Eq.laws)
+
+  pub slice_traits-impl-PartialOrd-for-SliceVec-s-T-laws : (T-PartialOrd : core.cmp-PartialOrd-Members T T-PartialEq)
+      → cmp.IsPartialOrder
+          (λ (x y : Lent T). cmp.list_eq T-PartialEq.eq x.items y.items)
+          (λ x y. cmp.list_partial_cmp T-PartialOrd.partial_cmp x.items y.items)
+  slice_traits-impl-PartialOrd-for-SliceVec-s-T-laws T-PartialOrd =
+      partial_laws.order_on (λ it. it.items) (partial_laws.list_order T-PartialOrd.laws)
+
+  pub slice_traits-impl-Hash-for-SliceVec-s-T-respects_eq : (T-Eq : core.cmp-Eq-Members T T-PartialEq)
+      (T-Hash : core.hash-Hash-Members T T-PartialEq T-Eq)
+      → hash_laws.Respects
+          (λ (x y : Lent T). cmp.list_eq T-PartialEq.eq x.items y.items)
+          (λ it. hash.slice T-Hash.is_byte T-Hash.hash it.items)
+  slice_traits-impl-Hash-for-SliceVec-s-T-respects_eq _ T-Hash =
+      hash_laws.of_part (cmp.list_eq T-PartialEq.eq) (hash.slice T-Hash.is_byte T-Hash.hash) (λ it. it.items)
+        (hash_laws.of_slices T-PartialEq.eq T-Hash.hash T-Hash.respects_eq T-Hash.is_byte)
+
+  mod _ (T-Eq : core.cmp-Eq-Members T T-PartialEq) (T-PartialOrd : core.cmp-PartialOrd-Members T T-PartialEq)
+      (T-Ord : core.cmp-Ord-Members T T-PartialEq T-Eq T-PartialOrd) where
+    pub slice_traits-impl-Ord-for-SliceVec-s-T-total :
+        cmp.IsTotalOrder λ (x y : Lent T). cmp.list_cmp T-Ord.cmp x.items y.items
+    slice_traits-impl-Ord-for-SliceVec-s-T-total = laws.total_on (λ it. it.items) (laws.list_total T-Ord.total)
+
+    pub slice_traits-impl-Ord-for-SliceVec-s-T-matches_partial_cmp : (x y : Lent T)
+        → cmp.list_partial_cmp T-PartialOrd.partial_cmp x.items y.items
+          ≡ some (cmp.list_cmp T-Ord.cmp x.items y.items)
+    slice_traits-impl-Ord-for-SliceVec-s-T-matches_partial_cmp =
+        λ x y. laws.list_partial T-Ord.matches_partial_cmp x.items y.items
+
+    pub slice_traits-impl-Ord-for-SliceVec-s-T-matches_eq : (x y : Lent T)
+        → cmp.list_eq T-PartialEq.eq x.items y.items ≡ cmp.is_eq (cmp.list_cmp T-Ord.cmp x.items y.items)
+    slice_traits-impl-Ord-for-SliceVec-s-T-matches_eq =
+        λ x y. laws.list_ties T-PartialEq.eq T-Ord.cmp T-Ord.matches_eq x.items y.items

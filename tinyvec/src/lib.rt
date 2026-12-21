@@ -1,0 +1,30 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Vectors that need no unsafe code, since each slot that they don't use holds a default value.
+//!
+//! `ArrayVec`, `TinyVec` and `SliceVec` do what those of the Rust crate `tinyvec` do.
+
+#![targets("x86_64-linux")]
+#![total]
+#![forbid(unsafe_code)]
+
+mod array_iter;
+mod array_traits;
+mod array_vec;
+mod filling;
+mod growing;
+mod moving;
+mod runs;
+mod slice_traits;
+mod slice_vec;
+mod tiny_iter;
+mod tiny_traits;
+mod tiny_vec;
+
+pub use array_iter::ArrayVecIterator;
+pub use array_traits::TryFromSliceError;
+pub use array_vec::ArrayVec;
+pub use slice_vec::SliceVec;
+pub use tiny_iter::TinyVecIterator;
+pub use tiny_vec::TinyVec;

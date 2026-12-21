@@ -1,0 +1,368 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What may move a `TinyVec` to the heap, or back.
+
+use crate::ArrayVec;
+use crate::TinyVec;
+use std::alloc::AllocError;
+use std::marker::Unconditional;
+use std::mem;
+
+impl<T: Default + Drop, const CAP: usize> TinyVec<T, CAP> {
+    /// Moves the elements to the heap, if they aren't there yet.
+    #[inline(never)]
+    pub fn move_to_the_heap(&mut self)
+        ensures elements { specs.elements self.new ≡ specs.elements self.old }
+        ensures place { specs.on_heap self.new ≡ true }
+    {
+        self.move_to_the_heap_and_reserve(0);
+    }
+
+    /// The same, and it makes room for `additional` more elements.
+    #[inline]
+    pub fn move_to_the_heap_and_reserve(&mut self, additional: usize)
+        ensures elements { specs.elements self.new ≡ specs.elements self.old }
+        ensures place { specs.on_heap self.new ≡ true }
+    {
+        let moved = match self {
+            TinyVec::Inline(items) => items.drain_to_vec_and_reserve(additional),
+            TinyVec::Heap(items) => {
+                items.reserve(additional);
+                return;
+            }
+        };
+        *self = TinyVec::Heap(moved);
+    }
+
+    /// Like `move_to_the_heap`, but if the allocator refuses the memory, nothing changes.
+    #[inline]
+    pub fn try_move_to_the_heap(&mut self) -> Result<(), AllocError>
+        ensures {
+            elim result [
+                | Ok _ ↦ (specs.elements self.new ≡ specs.elements self.old) × (specs.on_heap self.new ≡ true)
+                | Err _ ↦ self.new ≡ self.old
+            ]
+        }
+    {
+        if self.is_heap() {
+            return Ok(());
+        }
+        self.try_move_to_the_heap_and_reserve(0)
+    }
+
+    #[inline]
+    pub fn try_move_to_the_heap_and_reserve(&mut self, additional: usize) -> Result<(), AllocError>
+        ensures {
+            elim result [
+                | Ok _ ↦ (specs.elements self.new ≡ specs.elements self.old) × (specs.on_heap self.new ≡ true)
+                | Err _ ↦ self.new ≡ self.old
+            ]
+        }
+    {
+        let moved = match self {
+            TinyVec::Inline(items) => match items.try_drain_to_vec_and_reserve(additional) {
+                Ok(moved) => moved,
+                Err(refused) => return Err(refused),
+            },
+            TinyVec::Heap(items) => return items.try_reserve(additional),
+        };
+        *self = TinyVec::Heap(moved);
+        Ok(())
+    }
+
+    /// Makes room for `additional` more elements. It moves to the heap if the array has no room for them.
+    #[inline]
+    pub fn reserve(&mut self, additional: usize)
+        ensures elements { specs.elements self.new ≡ specs.elements self.old }
+        ensures place {
+            specs.on_heap self.new ≡ specs.outgrown CAP (length (specs.elements self.old) + additional) self.old
+        }
+    {
+        if self.fits(additional) {
+            return;
+        }
+        self.move_to_the_heap_and_reserve(additional);
+    }
+
+    /// Whether the array has room for so many more.
+    #[inline]
+    fn fits(&self, additional: usize) -> bool
+        ensures {
+            result ≡ not (specs.outgrown CAP (length (specs.elements self.now) + additional) self.now)
+        }
+    {
+        match self {
+            TinyVec::Inline(items) => additional <= items.capacity() - items.len(),
+            TinyVec::Heap(_) => false,
+        }
+    }
+
+    /// The same as `reserve`, but on the heap it asks for no more than that.
+    #[inline]
+    pub fn reserve_exact(&mut self, additional: usize)
+        ensures elements { specs.elements self.new ≡ specs.elements self.old }
+        ensures place {
+            specs.on_heap self.new ≡ specs.outgrown CAP (length (specs.elements self.old) + additional) self.old
+        }
+    {
+        if self.fits(additional) {
+            return;
+        }
+        if let TinyVec::Heap(items) = self {
+            items.reserve_exact(additional);
+            return;
+        }
+        self.move_to_the_heap_and_reserve(additional);
+    }
+
+    /// Like `reserve`, but if the allocator refuses the memory, nothing changes.
+    #[inline]
+    pub fn try_reserve(&mut self, additional: usize) -> Result<(), AllocError>
+        ensures {
+            elim result [
+                | Ok _ ↦
+                    (specs.elements self.new ≡ specs.elements self.old)
+                    × (specs.on_heap self.new
+                        ≡ specs.outgrown CAP (length (specs.elements self.old) + additional) self.old)
+                | Err _ ↦ self.new ≡ self.old
+            ]
+        }
+    {
+        if self.fits(additional) {
+            return Ok(());
+        }
+        self.try_move_to_the_heap_and_reserve(additional)
+    }
+
+    #[inline]
+    pub fn try_reserve_exact(&mut self, additional: usize) -> Result<(), AllocError>
+        ensures {
+            elim result [
+                | Ok _ ↦
+                    (specs.elements self.new ≡ specs.elements self.old)
+                    × (specs.on_heap self.new
+                        ≡ specs.outgrown CAP (length (specs.elements self.old) + additional) self.old)
+                | Err _ ↦ self.new ≡ self.old
+            ]
+        }
+    {
+        if self.fits(additional) {
+            return Ok(());
+        }
+        if let TinyVec::Heap(items) = self {
+            return items.try_reserve_exact(additional);
+        }
+        self.try_move_to_the_heap_and_reserve(additional)
+    }
+
+    /// Moves the elements back to the array if they fit, and otherwise gives back the memory that they don't need.
+    #[inline]
+    pub fn shrink_to_fit(&mut self)
+        ensures elements { specs.elements self.new ≡ specs.elements self.old }
+        ensures place {
+            specs.on_heap self.new
+            ≡ (specs.on_heap self.old && ltb (specs.room CAP) (length (specs.elements self.old)))
+        }
+    {
+        let TinyVec::Heap(items) = self else {
+            return
+        };
+        let mut made = ArrayVec::new();
+        if items.len() > made.capacity() {
+            items.shrink_to_fit();
+            return;
+        }
+        made.take_from(items);
+        *self = TinyVec::Inline(made);
+    }
+
+    /// Adds an element at the end. If the array is full, it moves to the heap.
+    #[inline]
+    pub fn push(&mut self, value: T)
+        ensures adds { specs.elements self.new ≡ specs.elements self.old ++ [ value ] }
+        ensures place {
+            specs.on_heap self.new ≡ specs.outgrown CAP (length (specs.elements self.old) + 1) self.old
+        }
+    {
+        let refused = match self {
+            TinyVec::Heap(items) => {
+                items.push(value);
+                return;
+            }
+            TinyVec::Inline(items) => match items.try_push(value) {
+                None => return,
+                Some(refused) => refused,
+            },
+        };
+        self.push_to_heap(refused);
+    }
+
+    #[inline(never)]
+    fn push_to_heap(&mut self, value: T)
+        ensures adds { specs.elements self.new ≡ specs.elements self.old ++ [ value ] }
+        ensures place { specs.on_heap self.new ≡ true }
+    {
+        let mut items = self.take_to_heap();
+        items.push(value);
+        *self = TinyVec::Heap(items);
+    }
+
+    /// Its elements in a `Vec` with room for as many more. It is left with none.
+    #[inline]
+    fn take_to_heap(&mut self) -> Vec<T>
+        ensures { result ≡ specs.elements self.old }
+    {
+        match self {
+            TinyVec::Inline(items) => items.drain_to_vec_and_reserve(items.len()),
+            TinyVec::Heap(items) => mem::take(items),
+        }
+    }
+
+    /// Puts an element before the one at `index`. It panics if `index` is past the end.
+    #[inline]
+    pub fn insert(&mut self, index: usize, value: T)
+        ensures adds {
+            specs.elements self.new
+            ≡ take index (specs.elements self.old) ++ (value ∷ drop index (specs.elements self.old))
+        }
+        ensures place {
+            specs.on_heap self.new ≡ specs.outgrown CAP (length (specs.elements self.old) + 1) self.old
+        }
+        ensures inside { index ≤ length (specs.elements self.old) }
+        panics_only_if { length (specs.elements self.old) < index ⊎ bounds-panic }
+    {
+        if index > self.len() {
+            panic!("insertion index should be <= len");
+        }
+        let refused = match self {
+            TinyVec::Heap(items) => {
+                items.insert(index, value);
+                return;
+            }
+            TinyVec::Inline(items) => match items.try_insert(index, value) {
+                None => return,
+                Some(refused) => refused,
+            },
+        };
+        let mut items = self.take_to_heap();
+        items.insert(index, refused);
+        *self = TinyVec::Heap(items);
+    }
+
+    /// Moves all of `other`'s elements to the end.
+    #[inline]
+    pub fn append(&mut self, other: &mut TinyVec<T, CAP>)
+        ensures gains { specs.elements self.new ≡ specs.elements self.old ++ specs.elements other.old }
+        ensures empties { specs.elements other.new ≡ [] }
+        ensures place {
+            specs.on_heap self.new
+            ≡ specs.outgrown CAP (length (specs.elements self.old) + length (specs.elements other.old)) self.old
+        }
+        ensures other_place { specs.on_heap other.new ≡ specs.on_heap other.old }
+    {
+        self.reserve(other.len());
+        match self {
+            TinyVec::Heap(own) => match other {
+                TinyVec::Heap(items) => own.append(items),
+                TinyVec::Inline(items) => items.move_to(own),
+            },
+            TinyVec::Inline(own) => match other {
+                TinyVec::Heap(items) => own.take_from(items),
+                TinyVec::Inline(items) => own.append(items),
+            },
+        }
+    }
+
+    /// Adds clones of `items` at the end.
+    #[inline]
+    pub fn extend_from_slice(&mut self, items: &[T])
+    where
+        T: Clone,
+        ensures adds {
+            specs.clone.Appends T-Clone.is_clone (specs.elements self.old) items.now (specs.elements self.new)
+        }
+        ensures place {
+            specs.on_heap self.new
+            ≡ specs.outgrown CAP (length (specs.elements self.old) + length items.now) self.old
+        }
+    {
+        self.reserve(items.len());
+        match self {
+            TinyVec::Inline(own) => own.extend_from_slice(items),
+            TinyVec::Heap(own) => own.extend_from_slice(items),
+        }
+    }
+
+    /// Cuts it to `new_len` elements, or adds clones of `value` until it has that many.
+    #[inline]
+    pub fn resize(&mut self, new_len: usize, value: T)
+    where
+        T: Clone,
+        ensures elements {
+            specs.clone.Appends (specs.clone.or_itself T-Clone.is_clone) (take new_len (specs.elements self.old))
+              (specs.replicate (new_len - length (specs.elements self.old)) value) (specs.elements self.new)
+        }
+        ensures place { specs.on_heap self.new ≡ specs.outgrown CAP new_len self.old }
+    {
+        let len = self.len();
+        if new_len <= len {
+            self.truncate(new_len);
+            return;
+        }
+        self.reserve(new_len - len);
+        match self {
+            TinyVec::Inline(own) => own.resize(new_len, value),
+            TinyVec::Heap(own) => own.resize(new_len, value),
+        }
+    }
+
+    /// Cuts it to `new_len` elements, or adds what `make` gives until it has that many.
+    #[inline]
+    pub fn resize_with<F: FnMut() -> T + Unconditional + Drop>(&mut self, new_len: usize, make: F)
+        ensures elements {
+            (made : List T) × specs.vec.Makes F-FnMut.post make made
+            × (specs.elements self.new ≡ take new_len (specs.elements self.old) ++ made)
+        }
+        ensures len { length (specs.elements self.new) ≡ new_len }
+        ensures place { specs.on_heap self.new ≡ specs.outgrown CAP new_len self.old }
+    {
+        let len = self.len();
+        if new_len <= len {
+            self.truncate(new_len);
+            return;
+        }
+        self.reserve(new_len - len);
+        match self {
+            TinyVec::Inline(own) => own.resize_with(new_len, make),
+            TinyVec::Heap(own) => own.resize_with(new_len, make),
+        }
+    }
+
+    /// Its elements in a `Vec`. One on the heap keeps its memory.
+    #[inline]
+    pub fn into_vec(self) -> Vec<T>
+        ensures { result ≡ specs.elements self }
+    {
+        match self {
+            TinyVec::Inline(mut items) => items.drain_to_vec(),
+            TinyVec::Heap(items) => items,
+        }
+    }
+
+    /// Adds all that the iterator gives.
+    #[inline]
+    #[partial]
+    #[never_panics]
+    pub(crate) fn push_all<I: Iterator<Item = T> + Drop>(&mut self, mut items: I)
+        ensures {
+            (added : List T) × specs.iter.Drains I-Iterator.next_gives items added
+            × (specs.elements self.new ≡ specs.elements self.old ++ added)
+        }
+    {
+        self.reserve(items.size_hint().0);
+        while let Some(item) = items.next() {
+            self.push(item);
+        }
+    }
+}

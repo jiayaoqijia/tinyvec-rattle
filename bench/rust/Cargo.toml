@@ -1,0 +1,14 @@
+# The same benchmark, with the Rust crate.
+[package]
+name = "bench-rust"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+tinyvec = { version = "=1.13.3", features = ["alloc", "latest_stable_rust"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

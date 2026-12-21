@@ -1,0 +1,31 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the end of a `SliceVec` says: the slice that it borrowed holds what its slots held.
+from RattleGenerated.Prelude use ThisTarget
+mod Ending ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.tinyvec.crate.needs use slice_vec-impl-Drop-for-SliceVec-s-T-drop-returns-goal
+from Rattle.tinyvec.specs use Lent, lent_slots
+from native.List use drop, take, take-append-drop
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+ending : {A : Type 0} (it : Lent A) (len : ℕ) (slots after : List A)
+    → it ≡ record { items = take len slots; spare = drop len slots; ends = after }
+    → after ≡ slots
+    → it.ends ≡ lent_slots it
+ending _ len slots _ is same =
+    ap (λ it. it.ends) is ∙ same ∙ sym (ap lent_slots is ∙ take-append-drop len slots)
+
+pub slice_vec-impl-Drop-for-SliceVec-s-T-drop-returns {m 𝓁} : slice_vec-impl-Drop-for-SliceVec-s-T-drop-returns-goal {m, 𝓁}
+slice_vec-impl-Drop-for-SliceVec-s-T-drop-returns _ known =
+    elim known.end-value [
+      | inl (fields, is, (same, _)) ↦
+          record {
+            lower = ending known.args.self fields.1.0 fields.0.old fields.0.new (sym known.end-self ∙ is) same.lower;
+          }
+      | inr never ↦ absurd never.lower
+    ]

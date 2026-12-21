@@ -1,0 +1,272 @@
+// Copyright 2026 The tinyvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What makes an `ArrayVec` from an array, and what adds several elements.
+
+use crate::ArrayVec;
+use crate::runs;
+use std::marker::Unconditional;
+
+impl<T, const CAP: usize> ArrayVec<T, CAP> {
+    /// The first `len` values of the array are the elements. It panics if there is no room for so many.
+    #[inline]
+    pub fn from_array_len(array: [T; CAP], len: usize) -> ArrayVec<T, CAP>
+    where
+        T: Drop,
+        ensures items { result.items ≡ take len array }
+        ensures spare { result.spare ≡ drop len array }
+        ensures fits { len ≤ specs.room CAP }
+        panics_only_if { specs.room CAP < len ⊎ bounds-panic }
+    {
+        match ArrayVec::try_from_array_len(array, len) {
+            Ok(made) => made,
+            Err(_) => panic!("ArrayVec::from_array_len> length exceeds capacity!"),
+        }
+    }
+
+    /// The same, but it gives the array back if there is no room.
+    #[inline]
+    pub fn try_from_array_len(array: [T; CAP], len: usize) -> Result<ArrayVec<T, CAP>, [T; CAP]>
+        ensures {
+            elim result [
+                | Ok made ↦ len ≤ specs.room CAP × (made.items ≡ take len array) × (made.spare ≡ drop len array)
+                | Err same ↦ specs.room CAP < len × (same ≡ array)
+            ]
+        }
+    {
+        if len <= array.len().min(65535) {
+            Ok(ArrayVec { len: len as u16, slots: array })
+        } else {
+            Err(array)
+        }
+    }
+
+    /// It has no elements, and all of the array's values are in unused slots.
+    #[inline]
+    pub fn from_array_empty(array: [T; CAP]) -> ArrayVec<T, CAP>
+        ensures { result ≡ record { items = []; spare = array } }
+    {
+        ArrayVec { len: 0, slots: array }
+    }
+
+    /// The whole array, with what the unused slots hold.
+    #[inline]
+    pub fn as_inner(&self) -> &[T; CAP]
+        ensures { result.now ≡ specs.all_slots self.now }
+    {
+        &self.slots
+    }
+
+    /// The same, to change it, as a slice. The vector's length stays as it is.
+    #[inline]
+    pub fn as_mut_inner(&mut self) -> &mut [T]
+        ensures before { result.old ≡ specs.all_slots self.old }
+        ensures items { self.new.items ≡ take (length self.old.items) result.new }
+        ensures spare { self.new.spare ≡ drop (length self.old.items) result.new }
+    {
+        &mut self.slots
+    }
+
+    /// What the unused slots hold.
+    #[inline]
+    pub fn grab_spare_slice(&self) -> &[T]
+        ensures { result.now ≡ self.now.spare }
+    {
+        self.slots.split_at(self.len as usize).1
+    }
+
+    #[inline]
+    pub fn grab_spare_slice_mut(&mut self) -> &mut [T]
+        ensures before { result.old ≡ self.old.spare }
+        ensures after { self.new.spare ≡ result.new }
+        ensures items { self.new.items ≡ self.old.items }
+    {
+        self.slots.split_at_mut(self.len as usize).1
+    }
+
+    /// Makes the first `new_len` slots the elements, whatever they hold. It panics if there is no room for so many.
+    #[inline]
+    pub fn set_len(&mut self, new_len: usize)
+        ensures items { self.new.items ≡ take new_len (specs.all_slots self.old) }
+        ensures spare { self.new.spare ≡ drop new_len (specs.all_slots self.old) }
+        ensures fits { new_len ≤ specs.room CAP }
+        panics_only_if { specs.room CAP < new_len }
+    {
+        if new_len > self.capacity() {
+            panic!("ArrayVec::set_len> new length exceeds capacity");
+        }
+        self.len = new_len as u16;
+    }
+}
+
+impl<T: Default + Drop, const CAP: usize> ArrayVec<T, CAP> {
+    /// Moves all of `other`'s elements to the end. It panics if there is no room for them.
+    #[inline]
+    pub fn append(&mut self, other: &mut ArrayVec<T, CAP>)
+        ensures gains { self.new.items ≡ self.old.items ++ other.old.items }
+        ensures spare { self.new.spare ≡ drop (length other.old.items) self.old.spare }
+        ensures empties { other.new.items ≡ [] }
+        ensures other_spare {
+            specs.Frees T-Default.is_default (length other.old.items) other.old.spare other.new.spare
+        }
+        ensures had_room { length self.old.items + length other.old.items ≤ specs.room CAP }
+        panics_only_if { specs.room CAP < length self.old.items + length other.old.items ⊎ bounds-panic }
+    {
+        if other.len() > self.capacity() - self.len() {
+            panic!("ArrayVec::append> total length exceeds capacity!");
+        }
+        self.take_all(other);
+    }
+
+    /// The same, but it gives `other` back if there is no room.
+    #[inline]
+    pub fn try_append<'other>(
+        &mut self,
+        other: &'other mut ArrayVec<T, CAP>,
+    ) -> Option<&'other mut ArrayVec<T, CAP>>
+        ensures {
+            elim result [
+                | None ↦
+                    length self.old.items + length other.old.items ≤ specs.room CAP
+                    × (self.new.items ≡ self.old.items ++ other.old.items)
+                    × (self.new.spare ≡ drop (length other.old.items) self.old.spare)
+                    × (other.new.items ≡ [])
+                    × specs.Frees T-Default.is_default (length other.old.items) other.old.spare other.new.spare
+                | Some same ↦
+                    specs.room CAP < length self.old.items + length other.old.items
+                    × (self.new ≡ self.old) × (same ≡ other)
+            ]
+        }
+    {
+        if other.len() > self.capacity() - self.len() {
+            return Some(other);
+        }
+        self.take_all(other);
+        None
+    }
+
+    #[inline]
+    fn take_all(&mut self, other: &mut ArrayVec<T, CAP>)
+        requires { length self.old.items + length other.old.items ≤ specs.room CAP }
+        ensures gains { self.new.items ≡ self.old.items ++ other.old.items }
+        ensures spare { self.new.spare ≡ drop (length other.old.items) self.old.spare }
+        ensures empties { other.new.items ≡ [] }
+        ensures other_spare {
+            specs.Frees T-Default.is_default (length other.old.items) other.old.spare other.new.spare
+        }
+    {
+        let count = other.len as usize;
+        runs::move_in(&mut self.slots, self.len as usize, &mut other.slots, count);
+        self.len += count as u16;
+        other.len = 0;
+    }
+
+    /// Adds clones of `items` at the end. It panics if there is no room for them.
+    #[inline]
+    pub fn extend_from_slice(&mut self, items: &[T])
+    where
+        T: Clone,
+        ensures adds { specs.clone.Appends T-Clone.is_clone self.old.items items.now self.new.items }
+        ensures spare { self.new.spare ≡ drop (length items.now) self.old.spare }
+        ensures had_room { length self.old.items + length items.now ≤ specs.room CAP }
+        panics_only_if { specs.room CAP < length self.old.items + length items.now ⊎ bounds-panic }
+    {
+        let count = items.len();
+        if count > self.capacity() - self.len() {
+            panic!("ArrayVec::extend_from_slice> total length exceeds capacity!");
+        }
+        runs::extend(&mut self.slots, self.len as usize, items);
+        self.len += count as u16;
+    }
+
+    /// Cuts it to `new_len` elements, or adds clones of `value` until it has that many. It panics if there is no room.
+    #[inline]
+    pub fn resize(&mut self, new_len: usize, value: T)
+    where
+        T: Clone,
+        ensures items {
+            specs.clone.Appends T-Clone.is_clone (take new_len self.old.items)
+              (specs.replicate (new_len - length self.old.items) value) self.new.items
+        }
+        ensures spare { specs.Resizes T-Default.is_default new_len self.old self.new.spare }
+        ensures len { length self.new.items ≡ new_len }
+        ensures fits { new_len ≤ specs.room CAP }
+        panics_only_if { specs.room CAP < new_len ⊎ bounds-panic }
+    {
+        if new_len <= self.len() {
+            self.truncate(new_len);
+            return;
+        }
+        if new_len > self.capacity() {
+            panic!("ArrayVec::resize> capacity overflow!");
+        }
+        let mut missing = new_len - self.len();
+        while missing > 0 {
+            self.put(value.clone());
+            missing -= 1;
+        }
+    }
+
+    /// Cuts it to `new_len` elements, or adds what `make` gives until it has that many. It panics if there is no room.
+    #[inline]
+    pub fn resize_with<F: FnMut() -> T + Unconditional + Drop>(&mut self, new_len: usize, mut make: F)
+        ensures items {
+            (made : List T) × specs.vec.Makes F-FnMut.post make made
+            × (self.new.items ≡ take new_len self.old.items ++ made)
+        }
+        ensures spare { specs.Resizes T-Default.is_default new_len self.old self.new.spare }
+        ensures len { length self.new.items ≡ new_len }
+        ensures fits { new_len ≤ specs.room CAP }
+        panics_only_if { specs.room CAP < new_len ⊎ bounds-panic }
+    {
+        if new_len <= self.len() {
+            self.truncate(new_len);
+            return;
+        }
+        if new_len > self.capacity() {
+            panic!("ArrayVec::resize_with> capacity overflow!");
+        }
+        let mut missing = new_len - self.len();
+        while missing > 0 {
+            self.put(make());
+            missing -= 1;
+        }
+    }
+
+    /// Adds what the iterator gives until there is no room, and gives the iterator back, with the rest.
+    #[inline]
+    pub fn fill<I: IntoIterator<Item = T>>(&mut self, items: I) -> I::IntoIter
+        ensures {
+            (start : I-IntoIter) × I-IntoIterator.into_iter_gives items start
+            × (added : List T) × specs.Fills I-IntoIter-Iterator.next_gives start added result
+                (specs.room CAP - length self.old.items)
+            × (self.new.items ≡ self.old.items ++ added)
+            × (self.new.spare ≡ drop (length added) self.old.spare)
+        }
+    {
+        let mut items = items.into_iter();
+        let mut left = self.capacity() - self.len();
+        while left > 0 {
+            match items.next() {
+                Some(item) => self.put(item),
+                None => return items,
+            }
+            left -= 1;
+        }
+        items
+    }
+
+    /// Adds all that the iterator gives. It panics if there is no room for that.
+    #[inline]
+    #[partial]
+    pub(crate) fn push_all<I: Iterator<Item = T> + Drop>(&mut self, mut items: I)
+        ensures {
+            (added : List T) × specs.iter.Drains I-Iterator.next_gives items added
+            × (self.new.items ≡ self.old.items ++ added)
+        }
+    {
+        while let Some(item) = items.next() {
+            self.push(item);
+        }
+    }
+}

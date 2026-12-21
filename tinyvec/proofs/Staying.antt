@@ -1,0 +1,212 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of `retain` and `retain_mut`, which move the elements that stay to the front.
+from RattleGenerated.Prelude use ThisTarget
+mod Staying {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Retaining {𝓁} use RetainsChanged
+from Rattle.alloc.specs.Vec use All, Retains
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take, drop_next
+from Rattle.core.specs.Sequences.Slice use HasAt, Swaps
+use Rattle.tinyvec.crate.needs {𝓁} as needs
+from Rattle.tinyvec.crate.proofs.Parts use
+    all_joined, all_one, back_of, front_of, next_is, set_after, swap_next, take_twice, write_next
+from Rattle.tinyvec.specs use Frees
+from RattleOwnership.References use MutValue
+from native.List use drop, drop_of_length-le, length, lengths, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- One step. `x` is the element at `index`, as `keep` left it, and `now` has it there.
+mod _ {A : Type 0} (is_default : A → Type 0) (orig : List A) (kept index : ℕ) (front freed : List A) (x : A)
+    {now new : List A} (low : kept ≤ index) (fits : index < length orig)
+    (size : length front ≡ kept) (count : length freed ≡ index - kept) (good : All freed is_default)
+    (is : now ≡ (front ++ freed) ++ (x ∷ drop (index + 1) orig)) where
+  abbrev Leaves : (front_new : List A) (kept_new : ℕ) → Type 0
+  Leaves front_new kept_new =
+      (freed_new : List A) × (length front_new ≡ kept_new) × (length freed_new ≡ index + 1 - kept_new)
+      × All freed_new is_default × (new ≡ (front_new ++ freed_new) ++ drop (index + 1) orig)
+
+  step_kept : {result : Bool} {kept_new : ℕ} {left : List A}
+      → result ≡ true → kept_new ≡ kept + 1 → new ≡ left
+      → Swaps (record { old = now; new = left }) kept index
+      → Leaves (cond result (front ++ [ x ]) front) kept_new
+  step_kept was is_new is_left swapped =
+      let (after, after_size, after_good, after_is) =
+        swap_next {P = is_default} front freed (drop (index + 1) orig) x kept index is size count low good swapped in
+      let is_front = ap (λ b. cond b (front ++ [ x ]) front) was in
+      (after, ap length is_front ∙ grind only (lengths, size, is_new), omega only (after_size, is_new, low),
+        after_good, is_left ∙ after_is ∙ ap (λ it. (it ++ after) ++ drop (index + 1) orig) (sym is_front))
+
+  step_gone : {result : Bool} {kept_new : ℕ} (left : A)
+      → result ≡ false → kept_new ≡ kept → is_default left → new ≡ set now index left
+      → Leaves (cond result (front ++ [ x ]) front) kept_new
+  step_gone left was is_new is_left is_set =
+      let is_front = ap (λ b. cond b (front ++ [ x ]) front) was in
+      let whole_front : length (front ++ freed) ≡ index = grind only (lengths, size, count, low) in
+      (freed ++ [ left ], ap length is_front ∙ size ∙ sym is_new,
+        grind only (lengths, count, is_new, low),
+        all_joined {P = is_default} freed [ left ] good (all_one {P = is_default} left is_left),
+        is_set
+        ∙ ap (λ it. set it index left) is
+        ∙ set_after (front ++ freed) x left (drop (index + 1) orig) whole_front
+        ∙ ap (λ it. it ++ drop (index + 1) orig) (append_assoc front freed [ left ])
+        ∙ ap (λ it. (it ++ (freed ++ [ left ])) ++ drop (index + 1) orig) (sym is_front))
+
+mod _ {A : Type 0} where
+  joins : (result : Bool) (front later : List A) (x : A)
+      → front ++ cond result (x ∷ later) later ≡ cond result (front ++ [ x ]) front ++ later
+  joins true front later x = sym (append_assoc front [ x ] later)
+  joins false _ _ _ = refl
+
+  -- What stays in front, and what comes after it once the loop is done.
+  ends_front : {now front freed back : List A} {kept : ℕ}
+      → length front ≡ kept → now ≡ (front ++ freed) ++ back → take kept now ≡ front
+  ends_front {front = front} {freed = freed} {back = back} size is = front_of (is ∙ append_assoc front freed back) size
+
+  ends_back : {now front freed back : List A} {kept : ℕ}
+      → length front ≡ kept → now ≡ (front ++ freed) ++ back → drop kept now ≡ freed ++ back
+  ends_back {front = front} {freed = freed} {back = back} size is = back_of (is ∙ append_assoc front freed back) size
+
+pub runs-retain-loop-index-init : needs.runs-retain-loop-index-init-goal
+runs-retain-loop-index-init _ known =
+    ((omega, omega), ([], [], refl, refl, (λ _ _ never. absurd (grind only never)), refl), λ _ retains. retains)
+
+pub runs-retain-loop-index-preserved : needs.runs-retain-loop-index-preserved-goal
+runs-retain-loop-index-preserved g known =
+    let now = known.loop-index in
+    let ((low, high), (front, freed, size, count, good, is), so_far) = now.invariant in
+    let list = known.args.data.old in
+    let items = take known.args.len list in
+    let i = now.index in
+    let x = known.element-data.value in
+    let result = known.keep.result in
+    let next : i + 1 ≡ known.index.result = omega in
+    let fits : i < length list = omega only (known.loop-index-test.is, known.requires) in
+    let whole_front : length (front ++ freed) ≡ i = grind only (lengths, size, count, low) in
+    let found = next_is list (front ++ freed) i whole_front is known.element-data.is in
+    let is_now : now.data ≡ (front ++ freed) ++ (x ∷ drop (i + 1) list) =
+      is ∙ ap (λ it. (front ++ freed) ++ it) (drop_next list i found) in
+    let P = g.T-Default.is_default in
+    let step : Leaves P list now.kept i front freed x {new = known.if-keep.data} low fits size count good is_now
+          (cond result (front ++ [ x ]) front) known.if-keep.kept =
+      elim known.if-keep.branch [
+        | inl way ↦ step_kept P list now.kept i front freed x low fits size count good is_now
+            way.if-keep.is (way.kept-is ∙ way.kept.is) way.data-is way.swap.ensures.value
+        | inr way ↦ step_gone P list now.kept i front freed x low fits size count good is_now
+            way.default-data.result way.if-keep.is way.kept-is way.default-data.ensures.value way.data-is
+      ] in
+    let bound : known.if-keep.kept ≤ i + 1 =
+      elim known.if-keep.branch [
+        | inl way ↦ omega only (way.kept-is, way.kept.is, low)
+        | inr way ↦ omega only (way.kept-is, low)
+      ] in
+    let (after, front_size, after_size, after_good, after_is) = step in
+    let new_is = after_is ∙ ap (λ m. (cond result (front ++ [ x ]) front ++ after) ++ drop m list) next in
+    let ahead : known.element-data.value ∷ drop known.index.result items ≡ drop i items =
+      ap (λ m. known.element-data.value ∷ drop m items) (sym next)
+      ∙ sym (drop_next items i (at_take list known.args.len i known.loop-index-test.is ∙ found)) in
+    ((omega only (bound, next), omega only (known.loop-index-test.is, next)),
+      (cond result (front ++ [ x ]) front, after, front_size, omega only (after_size, next), after_good, new_is),
+      λ later retains.
+        let kept = cond result (x ∷ later) later in
+        let same : take now.kept now.data ++ kept ≡ take known.if-keep.kept known.if-keep.data ++ later =
+          ap (λ it. it ++ kept) (ends_front size is)
+          ∙ joins result front later x
+          ∙ ap (λ it. it ++ later) (sym (ends_front front_size new_is)) in
+        subst (Retains g.F-FnMut.post known.args.keep items) same (so_far kept (
+          subst (λ rest. Retains g.F-FnMut.post now.keep rest kept) ahead
+            (result, known.borrow-keep.new, later, known.keep.ensures.value, retains, refl))))
+
+pub runs-retain-returns-clause-items : needs.runs-retain-returns-clause-items-goal
+runs-retain-returns-clause-items g known =
+    let now = known.loop-index in
+    let items = take known.args.len known.args.data.old in
+    let none_left : drop now.index items ≡ [] =
+      drop_of_length-le items {i = now.index} (grind only (lengths, known.requires, known.loop-index-test.is)) in
+    subst (Retains g.F-FnMut.post known.args.keep items)
+      (append-nil _ ∙ ap (take now.kept) (sym known.end-data))
+      (now.invariant.2 []
+        (subst (λ rest. Retains g.F-FnMut.post now.keep rest []) (sym none_left) (record { lower = refl })))
+
+pub runs-retain-returns-clause-spare : needs.runs-retain-returns-clause-spare-goal
+runs-retain-returns-clause-spare _ known =
+    let now = known.loop-index in
+    let ((_, high), (_, freed, size, count, good, is), _) = now.invariant in
+    let done : now.index ≡ known.args.len = omega only (high, known.loop-index-test.is) in
+    (freed, omega only (count, done), good,
+      ap (drop now.kept) known.end-data ∙ ends_back size is ∙ ap (λ m. freed ++ drop m known.args.data.old) done)
+
+pub runs-retain_mut-loop-index-init : needs.runs-retain_mut-loop-index-init-goal
+runs-retain_mut-loop-index-init _ known =
+    ((omega, omega), ([], [], refl, refl, (λ _ _ never. absurd (grind only never)), refl), λ _ retains. retains)
+
+pub runs-retain_mut-loop-index-preserved : needs.runs-retain_mut-loop-index-preserved-goal
+runs-retain_mut-loop-index-preserved g known =
+    let now = known.loop-index in
+    let ((low, high), (front, freed, size, count, good, is), so_far) = now.invariant in
+    let list = known.args.data.old in
+    let items = take known.args.len list in
+    let i = now.index in
+    let x = known.borrow-keep-2.new in
+    let result = known.keep.result in
+    let next : i + 1 ≡ known.index.result = omega in
+    let fits : i < length list = omega only (known.loop-index-test.is, known.requires) in
+    let whole_front : length (front ++ freed) ≡ i = grind only (lengths, size, count, low) in
+    let found = next_is list (front ++ freed) i whole_front is known.element-data.is in
+    let is_now : set now.data i x ≡ (front ++ freed) ++ (x ∷ drop (i + 1) list) =
+      write_next list (front ++ freed) i x whole_front fits is
+      ∙ append_assoc (front ++ freed) [ x ] (drop (i + 1) list) in
+    let P = g.T-Default.is_default in
+    let step : Leaves P list now.kept i front freed x {new = known.if-keep.data} low fits size count good is_now
+          (cond result (front ++ [ x ]) front) known.if-keep.kept =
+      elim known.if-keep.branch [
+        | inl way ↦ step_kept P list now.kept i front freed x low fits size count good is_now
+            way.if-keep.is (way.kept-is ∙ way.kept.is) way.data-is way.swap.ensures.value
+        | inr way ↦ step_gone P list now.kept i front freed x low fits size count good is_now
+            way.default-data.result way.if-keep.is way.kept-is way.default-data.ensures.value way.data-is
+      ] in
+    let bound : known.if-keep.kept ≤ i + 1 =
+      elim known.if-keep.branch [
+        | inl way ↦ omega only (way.kept-is, way.kept.is, low)
+        | inr way ↦ omega only (way.kept-is, low)
+      ] in
+    let (after, front_size, after_size, after_good, after_is) = step in
+    let new_is = after_is ∙ ap (λ m. (cond result (front ++ [ x ]) front ++ after) ++ drop m list) next in
+    let ahead : known.element-data.value ∷ drop known.index.result items ≡ drop i items =
+      ap (λ m. known.element-data.value ∷ drop m items) (sym next)
+      ∙ sym (drop_next items i (at_take list known.args.len i known.loop-index-test.is ∙ found)) in
+    ((omega only (bound, next), omega only (known.loop-index-test.is, next)),
+      (cond result (front ++ [ x ]) front, after, front_size, omega only (after_size, next), after_good, new_is),
+      λ later retains.
+        let kept = cond result (x ∷ later) later in
+        let same : take now.kept now.data ++ kept ≡ take known.if-keep.kept known.if-keep.data ++ later =
+          ap (λ it. it ++ kept) (ends_front size is)
+          ∙ joins result front later x
+          ∙ ap (λ it. it ++ later) (sym (ends_front front_size new_is)) in
+        subst (RetainsChanged g.F-FnMut.post known.args.keep items) same (so_far kept (
+          subst (λ rest. RetainsChanged g.F-FnMut.post now.keep rest kept) ahead
+            (x, result, known.borrow-keep.new, later, known.keep.ensures.value, retains, refl))))
+
+pub runs-retain_mut-returns-clause-items : needs.runs-retain_mut-returns-clause-items-goal
+runs-retain_mut-returns-clause-items g known =
+    let now = known.loop-index in
+    let items = take known.args.len known.args.data.old in
+    let none_left : drop now.index items ≡ [] =
+      drop_of_length-le items {i = now.index} (grind only (lengths, known.requires, known.loop-index-test.is)) in
+    subst (RetainsChanged g.F-FnMut.post known.args.keep items)
+      (append-nil _ ∙ ap (take now.kept) (sym known.end-data))
+      (now.invariant.2 []
+        (subst (λ rest. RetainsChanged g.F-FnMut.post now.keep rest []) (sym none_left) (record { lower = refl })))
+
+pub runs-retain_mut-returns-clause-spare : needs.runs-retain_mut-returns-clause-spare-goal
+runs-retain_mut-returns-clause-spare _ known =
+    let now = known.loop-index in
+    let ((_, high), (_, freed, size, count, good, is), _) = now.invariant in
+    let done : now.index ≡ known.args.len = omega only (high, known.loop-index-test.is) in
+    (freed, omega only (count, done), good,
+      ap (drop now.kept) known.end-data ∙ ends_back size is ∙ ap (λ m. freed ++ drop m known.args.data.old) done)

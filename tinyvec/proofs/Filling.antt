@@ -1,0 +1,167 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
+
+-- The goals of `resize` and `resize_with`, which add one element at a time, and of `split_off`.
+from RattleGenerated.Prelude use ThisTarget
+mod Filling {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Vec use All, Makes
+from Rattle.core.specs.Traits.Clone use AreClones, Relation
+use Rattle.tinyvec.crate.needs {𝓁} as needs
+from Rattle.tinyvec.crate.proofs.Parts use all_dropped, all_taken
+from Rattle.tinyvec.specs use Stored, all_slots
+from native.List use
+    drop, drop-drop, length, lengths, replicate, take, take-append-drop, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- These are from Rattle's proof of `VecDeque::resize`, library/std/proofs/Collections/Deque
+-- (Copyright 2026 Anthropic PBC, Apache-2.0).
+mod _ {A : Type 0} (R : Relation A) (value : A) where
+  pub no_clones : (count : ℕ) → count ≡ 0 → AreClones R (replicate count value) []
+  unfolding replicate
+  no_clones zero _ = tt
+  no_clones (suc _) is = absurd (omega only is)
+
+  clone_after : (count : ℕ) (made : List A) (x : A)
+      → AreClones R (replicate count value) made
+      → R value x
+      → AreClones R (replicate (suc count) value) (made ++ [ x ])
+  unfolding replicate
+  clone_after zero [] _ _ last = (last, tt)
+  clone_after (suc count) (_ ∷ made) x (first, rest) last = (first, clone_after count made x rest last)
+  clone_after zero (_ ∷ _) _ never _ = absurd never
+  clone_after (suc _) [] _ never _ = absurd never
+
+  one_more : (count more : ℕ) (made : List A) (x : A)
+      → AreClones R (replicate count value) made
+      → R value x
+      → suc count ≡ more
+      → AreClones R (replicate more value) (made ++ [ x ])
+  one_more count _ made x so_far last is =
+      subst (λ n. AreClones R (replicate n value) (made ++ [ x ])) is (clone_after count made x so_far last)
+
+mod _ {A : Type 0} where
+  -- It has one more element, and one unused slot less.
+  longer : {old now added : List A} (x : A) {new : List A}
+      → now ≡ old ++ added → new ≡ now ++ [ x ] → new ≡ old ++ (added ++ [ x ])
+  longer {old = old} {added = added} x is pushed =
+      pushed ∙ ap (λ it. it ++ [ x ]) is ∙ append_assoc old added [ x ]
+
+  narrower : {old now new : List A} (total more less : ℕ)
+      → now ≡ drop (total - more) old → new ≡ drop 1 now → 0 < more → more ≤ total → less ≡ more - 1
+      → new ≡ drop (total - less) old
+  narrower {old = old} total more less is dropped some_left low is_less =
+      dropped ∙ ap (drop 1) is ∙ drop-drop 1 (total - more) old
+      ∙ ap (λ m. drop m old) (omega only (some_left, low, is_less))
+
+  -- All slots of a new vector.
+  fresh_slots : {P : A → Type 0} {it : Stored A} {len : ℕ} {slots : List A}
+      → it ≡ record { items = take len slots; spare = drop len slots }
+      → (it.items ≡ []) × All it.spare P
+      → All slots P
+  fresh_slots {P = P} {it = it} {len = len} {slots = slots} is (none, good) =
+      let whole : it.spare ≡ slots =
+        ap (λ front. front ++ it.spare) (sym none) ∙ ap all_slots is ∙ take-append-drop len slots in
+      subst (λ list. All list P) whole good
+
+pub filling-impl-ArrayVec-T-CAP-2-resize-returns-then-new_len-len-clause-items : needs.filling-impl-ArrayVec-T-CAP-2-resize-returns-then-new_len-len-clause-items-goal
+filling-impl-ArrayVec-T-CAP-2-resize-returns-then-new_len-len-clause-items _ known =
+    ([], no_clones _ known.args.value _ (omega only (known.if-new_len-len.is, known.len.ensures.is)),
+      known.truncate.ensures.keeps ∙ sym (append-nil (take known.args.new_len known.args.self.old.items)))
+
+pub filling-impl-ArrayVec-T-CAP-2-resize-loop-missing-init : needs.filling-impl-ArrayVec-T-CAP-2-resize-loop-missing-init-goal
+filling-impl-ArrayVec-T-CAP-2-resize-loop-missing-init _ known =
+    ((refl, omega),
+      omega only (known.missing.is, known.len-2.ensures.is, known.len.ensures.is, known.if-new_len-len.is),
+      ([], no_clones _ known.args.value _ omega, sym (append-nil known.args.self.old.items)),
+      ap (λ m. drop m known.args.self.old.spare) {x = 0} omega)
+
+pub filling-impl-ArrayVec-T-CAP-2-resize-loop-missing-preserved : needs.filling-impl-ArrayVec-T-CAP-2-resize-loop-missing-preserved-goal
+filling-impl-ArrayVec-T-CAP-2-resize-loop-missing-preserved _ known =
+    let ((same, low), size, (made, so_far, is_made), spare) = known.loop-missing.invariant in
+    let x = known.clone.result in
+    let some_left = known.loop-missing-test.is in
+    let less = known.missing-2.is in
+    ((same, omega only (low, less)),
+      ap (λ it. length it + known.missing-2.result) known.put.ensures.adds
+      ∙ grind only (lengths, size, some_left, less),
+      (made ++ [ x ], one_more _ known.args.value _ _ made x so_far known.clone.ensures.value
+        (omega only (low, some_left, less)), longer x is_made known.put.ensures.adds),
+      narrower known.missing.result _ _ spare known.put.ensures.spare some_left low less)
+
+pub filling-impl-ArrayVec-T-CAP-2-resize-returns-clause-items : needs.filling-impl-ArrayVec-T-CAP-2-resize-returns-clause-items-goal
+filling-impl-ArrayVec-T-CAP-2-resize-returns-clause-items g known =
+    let ((_, low), _, (made, so_far, is_made), _) = known.loop-missing.invariant in
+    let old = known.args.self.old.items in
+    let count : known.missing.result - known.loop-missing.missing ≡ known.args.new_len - length old =
+      omega only (known.loop-missing-test.is, known.missing.is, known.len-2.ensures.is) in
+    (made, subst (λ n. AreClones g.T-Clone.is_clone (replicate n known.args.value) made) count so_far,
+      ap (λ it. it.items) known.end-self ∙ is_made
+      ∙ ap (λ it. it ++ made)
+          (sym (take_of_length-le old (omega only (known.if-new_len-len.is, known.len.ensures.is)))))
+
+pub filling-impl-ArrayVec-T-CAP-2-resize_with-returns-then-new_len-len-clause-items : needs.filling-impl-ArrayVec-T-CAP-2-resize_with-returns-then-new_len-len-clause-items-goal
+filling-impl-ArrayVec-T-CAP-2-resize_with-returns-then-new_len-len-clause-items _ known =
+    ([], tt, known.truncate.ensures.keeps ∙ sym (append-nil (take known.args.new_len known.args.self.old.items)))
+
+pub filling-impl-ArrayVec-T-CAP-2-resize_with-loop-missing-init : needs.filling-impl-ArrayVec-T-CAP-2-resize_with-loop-missing-init-goal
+filling-impl-ArrayVec-T-CAP-2-resize_with-loop-missing-init _ known =
+    (omega, omega only (known.missing.is, known.len-2.ensures.is, known.len.ensures.is, known.if-new_len-len.is),
+      ([], sym (append-nil known.args.self.old.items), λ _ makes. makes),
+      ap (λ m. drop m known.args.self.old.spare) {x = 0} omega)
+
+pub filling-impl-ArrayVec-T-CAP-2-resize_with-loop-missing-preserved : needs.filling-impl-ArrayVec-T-CAP-2-resize_with-loop-missing-preserved-goal
+filling-impl-ArrayVec-T-CAP-2-resize_with-loop-missing-preserved g known =
+    let (low, size, (made, is_made, so_far), spare) = known.loop-missing.invariant in
+    let x = known.make.result in
+    let some_left = known.loop-missing-test.is in
+    let less = known.missing-2.is in
+    (omega only (low, less),
+      ap (λ it. length it + known.missing-2.result) known.put.ensures.adds
+      ∙ grind only (lengths, size, some_left, less),
+      (made ++ [ x ], longer x is_made known.put.ensures.adds, λ later makes.
+        subst (Makes g.F-FnMut.post known.args.make) (sym (append_assoc made [ x ] later))
+          (so_far (x ∷ later) (known.borrow-make.new, known.make.ensures.value, makes))),
+      narrower known.missing.result _ _ spare known.put.ensures.spare some_left low less)
+
+pub filling-impl-ArrayVec-T-CAP-2-resize_with-returns-clause-items : needs.filling-impl-ArrayVec-T-CAP-2-resize_with-returns-clause-items-goal
+filling-impl-ArrayVec-T-CAP-2-resize_with-returns-clause-items g known =
+    let (_, _, (made, is_made, so_far), _) = known.loop-missing.invariant in
+    let old = known.args.self.old.items in
+    (made, subst (Makes g.F-FnMut.post known.args.make) (append-nil made) (so_far [] tt),
+      ap (λ it. it.items) known.end-self ∙ is_made
+      ∙ ap (λ it. it ++ made)
+          (sym (take_of_length-le old (omega only (known.if-new_len-len.is, known.len.ensures.is)))))
+
+-- ---- Splitting off
+
+pub moving-impl-ArrayVec-T-CAP-split_off-returns-clause-spare : needs.moving-impl-ArrayVec-T-CAP-split_off-returns-clause-spare-goal
+moving-impl-ArrayVec-T-CAP-split_off-returns-clause-spare g known =
+    let P = g.T-Default.is_default in
+    let len = known.fields_of-self.len in
+    let fresh = known.fields_of-rest.slots in
+    let count = known.len.result - known.args.at in
+    let size : length known.args.self.old.items ≡ known.len.result =
+      ap (λ it. length it.items) known.fields_of-self.is
+      ∙ grind only (lengths, known.invariant_of-self.fits, known.len.is) in
+    let enough : count ≤ length fresh =
+      omega only (known.ranges-fields_of-self.self-slots-length, known.ranges-fields_of-rest.rest-slots-length,
+        known.invariant_of-self.fits, known.len.is) in
+    (take count fresh,
+      grind only (lengths, size, enough),
+      all_taken {P = P} fresh count (fresh_slots {P = P} known.fields_of-rest.is
+        (known.new-rest.ensures.empty, known.new-rest.ensures.spare)),
+      ap (λ it. it.spare) known.end-self ∙ known.exchange.ensures.spare
+      ∙ ap (λ m. take count fresh ++ drop m known.fields_of-self.slots) known.len.is
+      ∙ ap (λ it. take count fresh ++ it) (sym (ap (λ it. it.spare) known.fields_of-self.is)))
+
+pub moving-impl-ArrayVec-T-CAP-split_off-returns-clause-rest_spare : needs.moving-impl-ArrayVec-T-CAP-split_off-returns-clause-rest_spare-goal
+moving-impl-ArrayVec-T-CAP-split_off-returns-clause-rest_spare g known =
+    let P = g.T-Default.is_default in
+    let count = known.len.result - known.args.at in
+    subst (λ list. All list P) (sym known.exchange.ensures.other_spare)
+      (all_dropped {P = P} known.fields_of-rest.slots count
+        (fresh_slots {P = P} known.fields_of-rest.is
+        (known.new-rest.ensures.empty, known.new-rest.ensures.spare)))

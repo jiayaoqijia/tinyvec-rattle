@@ -1,0 +1,15 @@
+{
+  "name": "tinyvec-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use tinyvec-rattle, proved vectors for Rattle that need no unsafe code: `ArrayVec` in an array, `TinyVec` that moves to the heap when it grows, and `SliceVec` in a borrowed slice.",
+  "plugins": [
+    {
+      "name": "tinyvec-rattle",
+      "source": "./",
+      "description": "Use tinyvec-rattle, proved vectors for Rattle that need no unsafe code: `ArrayVec` in an array, `TinyVec` that moves to the heap when it grows, and `SliceVec` in a borrowed slice."
+    }
+  ]
+}

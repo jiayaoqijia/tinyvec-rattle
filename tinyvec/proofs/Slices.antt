@@ -1,0 +1,147 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of a `SliceVec`, which are those of an `ArrayVec` for a slice, and those of splitting the slice.
+from RattleGenerated.Prelude use ThisTarget
+mod Slices {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Iterator use then_drains, yields_one_more
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+use Rattle.tinyvec.crate.needs {𝓁} as needs
+from Rattle.tinyvec.crate.proofs.Kept {𝓁} use changed_front, changed_rest, size_of
+from Rattle.tinyvec.specs use Lent, lent_slots
+from native.List use
+    drop, drop-drop, drop-take, drop_of_length-le, length, lengths, take, take-append-drop, take-take, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} {it : Lent A} {len : ℕ} {slots ends : List A} where
+  whole : it ≡ record { items = take len slots; spare = drop len slots; ends = ends } → slots ≡ lent_slots it
+  whole is = sym (ap lent_slots is ∙ take-append-drop len slots)
+
+pub slice_vec-impl-SliceVec-s-T-as_mut_slice-returns-clause-after : needs.slice_vec-impl-SliceVec-s-T-as_mut_slice-returns-clause-after-goal
+slice_vec-impl-SliceVec-s-T-as_mut_slice-returns-clause-after _ known =
+    let split = known.split_at_mut.ensures in
+    ap (λ it. it.items) known.end-self
+    ∙ (changed_front known.fields_of-self.len split.writes_back split.front split.rest known.invariant_of-self.fits
+        known.end-value-field-1 (known.end-value-field-0 ∙ known.end-value) known.borrow.length).0
+
+pub slice_vec-impl-SliceVec-s-T-as_mut_slice-returns-clause-spare : needs.slice_vec-impl-SliceVec-s-T-as_mut_slice-returns-clause-spare-goal
+slice_vec-impl-SliceVec-s-T-as_mut_slice-returns-clause-spare _ known =
+    let split = known.split_at_mut.ensures in
+    ap (λ it. it.spare) known.end-self
+    ∙ (changed_front known.fields_of-self.len split.writes_back split.front split.rest known.invariant_of-self.fits
+        known.end-value-field-1 (known.end-value-field-0 ∙ known.end-value) known.borrow.length).1
+    ∙ sym (ap (λ it. it.spare) known.fields_of-self.is)
+
+pub slice_vec-impl-SliceVec-s-T-grab_spare_slice_mut-returns-clause-after : needs.slice_vec-impl-SliceVec-s-T-grab_spare_slice_mut-returns-clause-after-goal
+slice_vec-impl-SliceVec-s-T-grab_spare_slice_mut-returns-clause-after _ known =
+    let split = known.split_at_mut.ensures in
+    ap (λ it. it.spare) known.end-self
+    ∙ (changed_rest known.fields_of-self.len split.writes_back split.front split.rest known.invariant_of-self.fits
+        known.end-value-field-0 (known.end-value-field-1 ∙ known.end-value)).1
+
+pub slice_vec-impl-SliceVec-s-T-grab_spare_slice_mut-returns-clause-items : needs.slice_vec-impl-SliceVec-s-T-grab_spare_slice_mut-returns-clause-items-goal
+slice_vec-impl-SliceVec-s-T-grab_spare_slice_mut-returns-clause-items _ known =
+    let split = known.split_at_mut.ensures in
+    ap (λ it. it.items) known.end-self
+    ∙ (changed_rest known.fields_of-self.len split.writes_back split.front split.rest known.invariant_of-self.fits
+        known.end-value-field-0 (known.end-value-field-1 ∙ known.end-value)).0
+    ∙ sym (ap (λ it. it.items) known.fields_of-self.is)
+
+pub slice_vec-impl-SliceVec-s-T-2-truncate-returns-then-new_len-len-clause-keeps : needs.slice_vec-impl-SliceVec-s-T-2-truncate-returns-then-new_len-len-clause-keeps-goal
+slice_vec-impl-SliceVec-s-T-2-truncate-returns-then-new_len-len-clause-keeps _ known =
+    let size = ap (λ it. length it.items) known.fields_of-self.is ∙ size_of known.invariant_of-self.fits in
+    ap (λ it. it.items) known.end-self
+    ∙ sym (take_of_length-le known.args.self.old.items
+        (omega only (size, known.if-new_len-len.is)))
+
+pub slice_vec-impl-SliceVec-s-T-2-truncate-returns-then-new_len-len-clause-drops : needs.slice_vec-impl-SliceVec-s-T-2-truncate-returns-then-new_len-len-clause-drops-goal
+slice_vec-impl-SliceVec-s-T-2-truncate-returns-then-new_len-len-clause-drops _ known i x from found =
+    let size = ap (λ it. length it.items) known.fields_of-self.is ∙ size_of known.invariant_of-self.fits in
+    absurd (omega only (at_bound known.args.self.old.items i found, size, known.if-new_len-len.is, from))
+
+pub slice_vec-impl-SliceVec-s-T-as_inner-returns : needs.slice_vec-impl-SliceVec-s-T-as_inner-returns-goal
+slice_vec-impl-SliceVec-s-T-as_inner-returns _ known = whole known.fields_of-self.is
+
+pub slice_vec-impl-SliceVec-s-T-as_mut_inner-returns-clause-before : needs.slice_vec-impl-SliceVec-s-T-as_mut_inner-returns-clause-before-goal
+slice_vec-impl-SliceVec-s-T-as_mut_inner-returns-clause-before _ known = whole known.fields_of-self.is
+
+pub slice_vec-impl-SliceVec-s-T-set_len-returns-clause-items : needs.slice_vec-impl-SliceVec-s-T-set_len-returns-clause-items-goal
+slice_vec-impl-SliceVec-s-T-set_len-returns-clause-items _ known =
+    ap (λ it. it.items) known.end-self ∙ ap (take known.args.new_len) (whole known.fields_of-self.is)
+
+pub slice_vec-impl-SliceVec-s-T-set_len-returns-clause-spare : needs.slice_vec-impl-SliceVec-s-T-set_len-returns-clause-spare-goal
+slice_vec-impl-SliceVec-s-T-set_len-returns-clause-spare _ known =
+    ap (λ it. it.spare) known.end-self ∙ ap (drop known.args.new_len) (whole known.fields_of-self.is)
+
+pub slice_traits-impl-From-s-mut-T-for-SliceVec-s-T-from-returns : needs.slice_traits-impl-From-s-mut-T-for-SliceVec-s-T-from-returns-goal
+slice_traits-impl-From-s-mut-T-for-SliceVec-s-T-from-returns _ known =
+    let made = known.from_slice_len.ensures in
+    let all : length known.args.slots.old ≤ known.len-len.result = omega only known.len-len.ensures.value in
+    (made.items ∙ take_of_length-le known.args.slots.old all, made.spare ∙ drop_of_length-le known.args.slots.old all,
+      made.lent ∙ sym known.end-slots)
+
+mod _ {A : Type 0} (slots : List A) {at len : ℕ} (inside : at ≤ len) (fits : len ≤ length slots) where
+  -- The parts of a slice that is split at `at`, in terms of the first `len` slots.
+  front_part : take at (take at slots) ≡ take at (take len slots)
+  front_part = grind (take-take, inside)
+
+  rest_part : take (len - at) (drop at slots) ≡ drop at (take len slots)
+  rest_part = sym (drop-take at len slots)
+
+  spare_part : drop (len - at) (drop at slots) ≡ drop len slots
+  spare_part = drop-drop (len - at) at slots ∙ ap (λ n. drop n slots) (omega only inside)
+
+pub slice_vec-impl-SliceVec-s-T-split_off-returns-clause-front : needs.slice_vec-impl-SliceVec-s-T-split_off-returns-clause-front-goal
+slice_vec-impl-SliceVec-s-T-split_off-returns-clause-front _ known =
+    let own = known.fields_of-self in
+    ap (λ it. it.items) known.end-self
+    ∙ ap (take known.args.at) (known.split_at_mut-front.ensures.front
+        ∙ ap (λ it. take known.args.at it.old) known.replace-all.ensures.value)
+    ∙ front_part own.slots.old known.if-at-len.is known.invariant_of-self.fits
+    ∙ sym (ap (λ it. take known.args.at it.items) own.is)
+
+pub slice_vec-impl-SliceVec-s-T-split_off-returns-clause-rest : needs.slice_vec-impl-SliceVec-s-T-split_off-returns-clause-rest-goal
+slice_vec-impl-SliceVec-s-T-split_off-returns-clause-rest _ known =
+    let own = known.fields_of-self in
+    ap (take known.len.result) (known.split_at_mut-front.ensures.rest
+        ∙ ap (λ it. drop known.args.at it.old) known.replace-all.ensures.value)
+    ∙ ap (λ n. take n (drop known.args.at own.slots.old)) known.len.is
+    ∙ rest_part own.slots.old known.if-at-len.is known.invariant_of-self.fits
+    ∙ sym (ap (λ it. drop known.args.at it.items) own.is)
+
+pub slice_vec-impl-SliceVec-s-T-split_off-returns-clause-rest_spare : needs.slice_vec-impl-SliceVec-s-T-split_off-returns-clause-rest_spare-goal
+slice_vec-impl-SliceVec-s-T-split_off-returns-clause-rest_spare _ known =
+    let own = known.fields_of-self in
+    ap (drop known.len.result) (known.split_at_mut-front.ensures.rest
+        ∙ ap (λ it. drop known.args.at it.old) known.replace-all.ensures.value)
+    ∙ ap (λ n. drop n (drop known.args.at own.slots.old)) known.len.is
+    ∙ spare_part own.slots.old known.if-at-len.is known.invariant_of-self.fits
+    ∙ sym (ap (λ it. it.spare) own.is)
+
+pub slice_vec-impl-SliceVec-s-T-3-push_all-loop-items-init : needs.slice_vec-impl-SliceVec-s-T-3-push_all-loop-items-init-goal
+slice_vec-impl-SliceVec-s-T-3-push_all-loop-items-init _ known =
+    ([], record { lower = refl }, sym (append-nil known.args.self.old.items), refl)
+
+pub slice_vec-impl-SliceVec-s-T-3-push_all-loop-items-preserved : needs.slice_vec-impl-SliceVec-s-T-3-push_all-loop-items-preserved-goal
+slice_vec-impl-SliceVec-s-T-3-push_all-loop-items-preserved g known =
+    let it = known.loop-items in
+    let (added, so_far, is, lent) = it.invariant in
+    let x = known.in-Some.field-0 in
+    let gives = g.I-Iterator.next_gives in
+    let step =
+      subst (λ result. gives it.items result known.borrow-next.new) known.in-Some.is known.next.ensures.value in
+    (added ++ [ x ], yields_one_more gives known.args.items added so_far step,
+      known.push.ensures.adds ∙ ap (λ list. list ++ [ x ]) is ∙ append_assoc known.args.self.old.items added [ x ],
+      known.push.ensures.lent ∙ lent)
+
+pub slice_vec-impl-SliceVec-s-T-3-push_all-returns : needs.slice_vec-impl-SliceVec-s-T-3-push_all-returns-goal
+slice_vec-impl-SliceVec-s-T-3-push_all-returns g known =
+    let it = known.loop-items in
+    let (added, so_far, is, lent) = it.invariant in
+    let gives = g.I-Iterator.next_gives in
+    let step =
+      subst (λ result. gives it.items result known.borrow-next.new) known.in-None.is known.next.ensures.value in
+    (added, then_drains gives known.args.items added so_far step, ap (λ it. it.items) known.end-self ∙ is)

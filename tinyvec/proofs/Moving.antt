@@ -1,0 +1,130 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the traits and iterators of `ArrayVec`, and of what works with an iterator.
+from RattleGenerated.Prelude use ThisTarget
+mod Moving {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Vec use All
+from Rattle.core.specs.Lemmas.Traits.Iterator use then_drains, yields_one_more
+from Rattle.core.specs.Traits.Clone use AreClones, Relation
+use Rattle.tinyvec.crate.needs {𝓁} as needs
+from Rattle.tinyvec.crate.proofs.Parts use all_dropped, first_of, last_of
+from native.List use drop, drop-drop, drop_of_length-le, length, lengths, take, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub array_iter-impl-Iterator-for-ArrayVecIterator-T-CAP-next-returns : needs.array_iter-impl-Iterator-for-ArrayVecIterator-T-CAP-next-returns-goal
+array_iter-impl-Iterator-for-ArrayVecIterator-T-CAP-next-returns _ known =
+    let own = known.fields_of-self in
+    record {
+      lower =
+        own.is
+        ∙ first_of own.slots own.base own.tail known.borrow-take.new
+            (omega only (known.invariant_of-self.inside, known.if-index-tail.is))
+            (known.element-self-slots.is ∙ ap (λ it. some it) (sym known.take.ensures.taken))
+        ∙ ap (λ rest. known.take.result ∷ rest) (sym known.end-self);
+    }
+
+pub array_iter-impl-DoubleEndedIterator-for-ArrayVecIterator-T-CAP-next_back-returns : needs.array_iter-impl-DoubleEndedIterator-for-ArrayVecIterator-T-CAP-next_back-returns-goal
+array_iter-impl-DoubleEndedIterator-for-ArrayVecIterator-T-CAP-next_back-returns _ known =
+    let own = known.fields_of-self in
+    record {
+      lower =
+        own.is
+        ∙ last_of own.slots own.base own.tail known.index.result known.borrow-take.new
+            (omega only (known.invariant_of-self.inside, known.if-base-tail.is)) known.invariant_of-self.inside.1
+            known.index.is (known.element-self-slots.is ∙ ap (λ it. some it) (sym known.take.ensures.taken))
+        ∙ ap (λ rest. rest ++ [ known.take.result ]) (sym known.end-self);
+    }
+
+mod _ {A : Type 0} (R : Relation A) where
+  -- The clones of a list, in the same two parts.
+  clones_split : (n : ℕ) (list made : List A) → AreClones R list made
+      → AreClones R (take n list) (take n made) × AreClones R (drop n list) (drop n made)
+  clones_split zero _ _ all = (tt, all)
+  clones_split (suc _) [] [] _ = (tt, tt)
+  clones_split (suc n) (_ ∷ list) (_ ∷ made) (first, rest) =
+      let (front, back) = clones_split n list made rest in ((first, front), back)
+  clones_split (suc _) [] (_ ∷ _) never = absurd never
+  clones_split (suc _) (_ ∷ _) [] never = absurd never
+
+pub array_traits-impl-Clone-for-ArrayVec-T-CAP-clone-returns : needs.array_traits-impl-Clone-for-ArrayVec-T-CAP-clone-returns-goal
+array_traits-impl-Clone-for-ArrayVec-T-CAP-clone-returns g known =
+    let R = g.T-Clone.is_clone in
+    let (front, back) =
+      clones_split R known.fields_of-self.len known.fields_of-self.slots known.clone.result known.clone.ensures.value in
+    (subst (λ it. AreClones R it (take known.fields_of-self.len known.clone.result))
+        (sym (ap (λ it. it.items) known.fields_of-self.is)) front,
+      subst (λ it. AreClones R it (drop known.fields_of-self.len known.clone.result))
+        (sym (ap (λ it. it.spare) known.fields_of-self.is)) back)
+
+pub array_traits-impl-TryFrom-a-T-for-ArrayVec-T-CAP-try_from-returns : needs.array_traits-impl-TryFrom-a-T-for-ArrayVec-T-CAP-try_from-returns-goal
+array_traits-impl-TryFrom-a-T-for-ArrayVec-T-CAP-try_from-returns g known =
+    let (made, all, is) = known.extend_from_slice.ensures.adds in
+    let P = g.T-Default.is_default in
+    (omega only (known.if-len-capacity.is, known.len.ensures.value, known.capacity.ensures.is),
+      subst (AreClones g.T-Clone.is_clone known.args.items.now)
+        (ap (λ front. front ++ made) (sym known.new-made.ensures.empty) ∙ sym is) all,
+      subst (λ list. All list P) (sym known.extend_from_slice.ensures.spare)
+        (all_dropped {P = P} _ _ known.new-made.ensures.spare))
+
+pub filling-impl-ArrayVec-T-CAP-2-push_all-loop-items-init : needs.filling-impl-ArrayVec-T-CAP-2-push_all-loop-items-init-goal
+filling-impl-ArrayVec-T-CAP-2-push_all-loop-items-init _ known =
+    ([], record { lower = refl }, sym (append-nil known.args.self.old.items))
+
+pub filling-impl-ArrayVec-T-CAP-2-push_all-loop-items-preserved : needs.filling-impl-ArrayVec-T-CAP-2-push_all-loop-items-preserved-goal
+filling-impl-ArrayVec-T-CAP-2-push_all-loop-items-preserved g known =
+    let it = known.loop-items in
+    let (added, so_far, is) = it.invariant in
+    let x = known.in-Some.field-0 in
+    let gives = g.I-Iterator.next_gives in
+    let step =
+      subst (λ result. gives it.items result known.borrow-next.new) known.in-Some.is known.next.ensures.value in
+    (added ++ [ x ], yields_one_more gives known.args.items added so_far step,
+      known.push.ensures.adds ∙ ap (λ list. list ++ [ x ]) is ∙ append_assoc known.args.self.old.items added [ x ])
+
+pub filling-impl-ArrayVec-T-CAP-2-push_all-returns : needs.filling-impl-ArrayVec-T-CAP-2-push_all-returns-goal
+filling-impl-ArrayVec-T-CAP-2-push_all-returns g known =
+    let it = known.loop-items in
+    let (added, so_far, is) = it.invariant in
+    let gives = g.I-Iterator.next_gives in
+    let step =
+      subst (λ result. gives it.items result known.borrow-next.new) known.in-None.is known.next.ensures.value in
+    (added, then_drains gives known.args.items added so_far step, ap (λ it. it.items) known.end-self ∙ is)
+
+pub array_traits-impl-From-T-CAP-for-ArrayVec-T-CAP-from-returns : needs.array_traits-impl-From-T-CAP-for-ArrayVec-T-CAP-from-returns-goal
+array_traits-impl-From-T-CAP-for-ArrayVec-T-CAP-from-returns _ known =
+    let size = known.len-2.ensures.value in
+    (take_of_length-le known.args.array (omega only size), drop_of_length-le known.args.array (omega only size),
+      omega only (known.if-len-gt65535.is, known.len.ensures.value))
+
+-- ---- Filling
+
+pub filling-impl-ArrayVec-T-CAP-2-fill-loop-left-init : needs.filling-impl-ArrayVec-T-CAP-2-fill-loop-left-init-goal
+filling-impl-ArrayVec-T-CAP-2-fill-loop-left-init _ known =
+    (omega only (known.left.is, known.capacity.ensures, known.len.ensures.is),
+      ([], omega, record { lower = refl }, sym (append-nil known.args.self.old.items), refl))
+
+pub filling-impl-ArrayVec-T-CAP-2-fill-loop-left-preserved : needs.filling-impl-ArrayVec-T-CAP-2-fill-loop-left-preserved-goal
+filling-impl-ArrayVec-T-CAP-2-fill-loop-left-preserved g known =
+    let it = known.loop-left in
+    let (size, (added, count, so_far, is, spare)) = it.invariant in
+    let x = known.in-Some.field-0 in
+    let gives = g.I-IntoIter-Iterator.next_gives in
+    let some_left = known.loop-left-test.is in
+    let less = known.left-2.is in
+    let step =
+      subst (λ result. gives it.items result known.borrow-next.new) known.in-Some.is known.next.ensures.value in
+    let more : length added + 1 ≡ length (added ++ [ x ]) = grind only lengths in
+    (ap (λ list. length list + known.left-2.result) known.put.ensures.adds
+      ∙ grind only (lengths, size, some_left, less),
+      (added ++ [ x ], omega only (count, more, some_left, less),
+        yields_one_more gives known.into_iter-items.result added so_far step,
+        known.put.ensures.adds ∙ ap (λ list. list ++ [ x ]) is ∙ append_assoc known.args.self.old.items added [ x ],
+        known.put.ensures.spare ∙ ap (drop 1) spare
+        ∙ drop-drop 1 (length added) known.args.self.old.spare
+        ∙ ap (λ m. drop m known.args.self.old.spare) more))

@@ -1,0 +1,105 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of an `ArrayVec`'s short functions, which are about the length and the part that it cuts off.
+from RattleGenerated.Prelude use ThisTarget
+mod Kept {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.alloc.specs.Vec use All
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, each_result
+use Rattle.tinyvec.crate.needs {𝓁} as needs
+from Rattle.tinyvec.crate.proofs.Parts use back_of, from_each, front_of
+from Rattle.tinyvec.specs use Stored, all_slots
+from native.List use drop, length, lengths, take, take-append-drop, take_of_length-le
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use Lift
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} (len : ℕ) {slots whole front rest front_new rest_new new : List A}
+    (split : whole ≡ front_new ++ rest_new) (is_front : front ≡ take len slots) (is_rest : rest ≡ drop len slots)
+    (fits : len ≤ length slots) where
+  pub changed_front : rest_new ≡ rest → front_new ≡ new → length new ≡ length front
+      → (take len whole ≡ new) × (drop len whole ≡ drop len slots)
+  changed_front same is size =
+      let count : length front_new ≡ len = grind only (lengths, is, size, is_front, fits) in
+      (front_of split count ∙ is, back_of split count ∙ same ∙ is_rest)
+
+  pub changed_rest : front_new ≡ front → rest_new ≡ new
+      → (take len whole ≡ take len slots) × (drop len whole ≡ new)
+  changed_rest same is =
+      let count : length front_new ≡ len = grind only (lengths, same, is_front, fits) in
+      (front_of split count ∙ same ∙ is_front, back_of split count ∙ is)
+
+mod _ {A : Type 0} {len : ℕ} {slots : List A} (fits : len ≤ length slots) where
+  pub size_of : length (take len slots) ≡ len
+  size_of = grind only (lengths, fits)
+
+pub array_vec-impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-after : needs.array_vec-impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-after-goal
+array_vec-impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-after _ known =
+    let split = known.split_at_mut.ensures in
+    ap (λ it. it.items) known.end-self
+    ∙ (changed_front known.fields_of-self.len split.writes_back split.front split.rest known.invariant_of-self.fits
+        known.end-value-field-1 (known.end-value-field-0 ∙ known.end-value) known.borrow.length).0
+
+pub array_vec-impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-spare : needs.array_vec-impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-spare-goal
+array_vec-impl-ArrayVec-T-CAP-as_mut_slice-returns-clause-spare _ known =
+    let split = known.split_at_mut.ensures in
+    ap (λ it. it.spare) known.end-self
+    ∙ (changed_front known.fields_of-self.len split.writes_back split.front split.rest known.invariant_of-self.fits
+        known.end-value-field-1 (known.end-value-field-0 ∙ known.end-value) known.borrow.length).1
+    ∙ sym (ap (λ it. it.spare) known.fields_of-self.is)
+
+pub filling-impl-ArrayVec-T-CAP-grab_spare_slice_mut-returns-clause-after : needs.filling-impl-ArrayVec-T-CAP-grab_spare_slice_mut-returns-clause-after-goal
+filling-impl-ArrayVec-T-CAP-grab_spare_slice_mut-returns-clause-after _ known =
+    let split = known.split_at_mut.ensures in
+    ap (λ it. it.spare) known.end-self
+    ∙ (changed_rest known.fields_of-self.len split.writes_back split.front split.rest known.invariant_of-self.fits
+        known.end-value-field-0 (known.end-value-field-1 ∙ known.end-value)).1
+
+pub filling-impl-ArrayVec-T-CAP-grab_spare_slice_mut-returns-clause-items : needs.filling-impl-ArrayVec-T-CAP-grab_spare_slice_mut-returns-clause-items-goal
+filling-impl-ArrayVec-T-CAP-grab_spare_slice_mut-returns-clause-items _ known =
+    let split = known.split_at_mut.ensures in
+    ap (λ it. it.items) known.end-self
+    ∙ (changed_rest known.fields_of-self.len split.writes_back split.front split.rest known.invariant_of-self.fits
+        known.end-value-field-0 (known.end-value-field-1 ∙ known.end-value)).0
+    ∙ sym (ap (λ it. it.items) known.fields_of-self.is)
+
+pub array_vec-impl-ArrayVec-T-CAP-2-new-returns-clause-spare : needs.array_vec-impl-ArrayVec-T-CAP-2-new-returns-clause-spare-goal
+array_vec-impl-ArrayVec-T-CAP-2-new-returns-clause-spare g known =
+    from_each {P = g.T-Default.is_default} _ (
+      each_result {post = λ _ _ made _. Lift {0, 𝓁} (g.T-Default.is_default made)} g.T-Default.is_default
+        (λ _ _ _ _ gave. gave.lower) _ _ _ known.from_fn.ensures.value)
+
+pub array_vec-impl-ArrayVec-T-CAP-2-truncate-returns-then-new_len-len-clause-keeps : needs.array_vec-impl-ArrayVec-T-CAP-2-truncate-returns-then-new_len-len-clause-keeps-goal
+array_vec-impl-ArrayVec-T-CAP-2-truncate-returns-then-new_len-len-clause-keeps _ known =
+    let size = ap (λ it. length it.items) known.fields_of-self.is ∙ size_of known.invariant_of-self.fits in
+    ap (λ it. it.items) known.end-self
+    ∙ sym (take_of_length-le known.args.self.old.items
+        (omega only (size, known.len.is, known.if-new_len-len.is)))
+
+pub array_vec-impl-ArrayVec-T-CAP-2-truncate-returns-then-new_len-len-clause-drops : needs.array_vec-impl-ArrayVec-T-CAP-2-truncate-returns-then-new_len-len-clause-drops-goal
+array_vec-impl-ArrayVec-T-CAP-2-truncate-returns-then-new_len-len-clause-drops _ known i x from found =
+    let size = ap (λ it. length it.items) known.fields_of-self.is ∙ size_of known.invariant_of-self.fits in
+    absurd (omega only (at_bound known.args.self.old.items i found, size, known.len.is, known.if-new_len-len.is, from))
+
+mod _ {A : Type 0} {it : Stored A} {len : ℕ} {slots : List A} where
+  whole : it ≡ record { items = take len slots; spare = drop len slots } → slots ≡ all_slots it
+  whole is = sym (ap all_slots is ∙ take-append-drop len slots)
+
+pub array_vec-impl-ArrayVec-T-CAP-2-into_inner-returns : needs.array_vec-impl-ArrayVec-T-CAP-2-into_inner-returns-goal
+array_vec-impl-ArrayVec-T-CAP-2-into_inner-returns _ known = whole known.fields_of-self.is
+
+pub filling-impl-ArrayVec-T-CAP-as_inner-returns : needs.filling-impl-ArrayVec-T-CAP-as_inner-returns-goal
+filling-impl-ArrayVec-T-CAP-as_inner-returns _ known = whole known.fields_of-self.is
+
+pub filling-impl-ArrayVec-T-CAP-as_mut_inner-returns-clause-before : needs.filling-impl-ArrayVec-T-CAP-as_mut_inner-returns-clause-before-goal
+filling-impl-ArrayVec-T-CAP-as_mut_inner-returns-clause-before _ known = whole known.fields_of-self.is
+
+pub filling-impl-ArrayVec-T-CAP-set_len-returns-clause-items : needs.filling-impl-ArrayVec-T-CAP-set_len-returns-clause-items-goal
+filling-impl-ArrayVec-T-CAP-set_len-returns-clause-items _ known =
+    ap (λ it. it.items) known.end-self ∙ ap (take known.args.new_len) (whole known.fields_of-self.is)
+
+pub filling-impl-ArrayVec-T-CAP-set_len-returns-clause-spare : needs.filling-impl-ArrayVec-T-CAP-set_len-returns-clause-spare-goal
+filling-impl-ArrayVec-T-CAP-set_len-returns-clause-spare _ known =
+    ap (λ it. it.spare) known.end-self ∙ ap (drop known.args.new_len) (whole known.fields_of-self.is)

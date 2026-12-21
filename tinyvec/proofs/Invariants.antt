@@ -1,0 +1,157 @@
+-- Copyright 2026 The tinyvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.tinyvec.crate.given {𝓁} as asked_for
+from Rattle.tinyvec.crate.given {𝓁} use
+    array_iter-ArrayVecIterator-is_parametric-goal, array_vec-ArrayVec-is_parametric-goal,
+    slice_vec-SliceVec-is_parametric-goal
+from Rattle.alloc.specs.Retaining {𝓁} use RetainsChanged
+from Rattle.alloc.specs.Vec use All, Makes, Retains
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Clone use Appends
+from Rattle.core.specs.Traits.Iterator use Yields
+from Rattle.tinyvec.specs use elements, room
+from native.List use drop, length, length-map, replicate, take
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- The invariant speaks of a length, and so not of what the elements are.
+pub array_vec-ArrayVec-is_parametric : array_vec-ArrayVec-is_parametric-goal
+array_vec-ArrayVec-is_parametric = grind length-map
+
+pub array_iter-ArrayVecIterator-is_parametric : array_iter-ArrayVecIterator-is_parametric-goal
+array_iter-ArrayVecIterator-is_parametric = grind length-map
+
+pub slice_vec-SliceVec-is_parametric : slice_vec-SliceVec-is_parametric-goal
+slice_vec-SliceVec-is_parametric = grind length-map
+
+-- The slots before `index` have default values, and what was there has been dropped. The rest is as it was.
+abbrev pub runs-truncate : (g : _) → asked_for.runs-truncate-given g
+runs-truncate g = record {
+  loop-index = λ now.
+      (now.new_len ≤ now.index × now.index ≤ now.len)
+      × ((freed : List g.T.Value) × (length freed ≡ now.index - now.new_len)
+        × All freed g.T-Default.is_default
+        × (now.data.old ≡ take now.new_len now.args.data.old ++ freed ++ drop now.index now.args.data.old))
+      × ((i : ℕ) (value : g.T.Value) → now.new_len ≤ i → i < now.index → HasAt now.args.data.old i value
+          → g.T-Drop.dropped value);
+  loop-index-measure = λ now. now.len - now.index;
+}
+
+-- The first `kept` slots are those that stay, then come default values up to `index`, and the rest is as it was.
+abbrev Sorted : {A : Type 0} → (is_default : A → Type 0) → (orig now : List A) (kept index : ℕ) → Type 0
+Sorted {A} is_default orig now kept index =
+    (front : List A) × (freed : List A) × (length front ≡ kept) × (length freed ≡ index - kept)
+    × All freed is_default × (now ≡ (front ++ freed) ++ drop index orig)
+
+abbrev pub runs-retain : (g : _) → asked_for.runs-retain-given g
+runs-retain g = record {
+  loop-index = λ now.
+      (now.kept ≤ now.index × now.index ≤ now.len)
+      × Sorted g.T-Default.is_default now.args.data.old now.data.old now.kept now.index
+      × ((later : List g.T.Value)
+          → Retains g.F-FnMut.post now.keep (drop now.index (take now.len now.args.data.old)) later
+          → Retains g.F-FnMut.post now.args.keep (take now.len now.args.data.old)
+              (take now.kept now.data.old ++ later));
+  loop-index-measure = λ now. now.len - now.index;
+}
+
+abbrev pub runs-retain_mut : (g : _) → asked_for.runs-retain_mut-given g
+runs-retain_mut g = record {
+  loop-index = λ now.
+      (now.kept ≤ now.index × now.index ≤ now.len)
+      × Sorted g.T-Default.is_default now.args.data.old now.data.old now.kept now.index
+      × ((later : List g.T.Value)
+          → RetainsChanged g.F-FnMut.post now.keep (drop now.index (take now.len now.args.data.old)) later
+          → RetainsChanged g.F-FnMut.post now.args.keep (take now.len now.args.data.old)
+              (take now.kept now.data.old ++ later));
+  loop-index-measure = λ now. now.len - now.index;
+}
+
+-- The first `index` slots have default values, and the rest is as it was.
+abbrev Emptied : {A : Type 0} → (is_default : A → Type 0) → (orig now : List A) (index : ℕ) → Type 0
+Emptied {A} is_default orig now index =
+    (freed : List A) × (length freed ≡ index) × All freed is_default × (now ≡ freed ++ drop index orig)
+
+abbrev pub runs-move_out : (g : _) → asked_for.runs-move_out-given g
+runs-move_out g = record {
+  loop-index = λ now.
+      now.index ≤ now.len
+      × Emptied g.T-Default.is_default now.args.data.old now.data.old now.index
+      × (now.target.old ≡ now.args.target.old ++ take now.index now.args.data.old);
+  loop-index-measure = λ now. now.len - now.index;
+}
+
+abbrev pub runs-move_in : (g : _) → asked_for.runs-move_in-given g
+runs-move_in g = record {
+  loop-index = λ now.
+      now.index ≤ now.count
+      × Emptied g.T-Default.is_default now.args.other.old now.other.old now.index
+      × (now.data.old ≡ (take now.len now.args.data.old ++ take now.index now.args.other.old)
+          ++ drop (now.len + now.index) now.args.data.old);
+  loop-index-measure = λ now. now.count - now.index;
+}
+
+abbrev pub filling-impl-ArrayVec-T-CAP-2-resize : (g : _) → asked_for.filling-impl-ArrayVec-T-CAP-2-resize-given g
+filling-impl-ArrayVec-T-CAP-2-resize g = record {
+  loop-missing = λ now.
+      ((now.value ≡ now.args.value) × now.missing ≤ now.missing-initial)
+      × (length now.self.old.items + now.missing ≡ now.new_len)
+      × Appends g.T-Clone.is_clone now.args.self.old.items
+          (replicate (now.missing-initial - now.missing) now.value) now.self.old.items
+      × (now.self.old.spare ≡ drop (now.missing-initial - now.missing) now.args.self.old.spare);
+  loop-missing-measure = λ now. now.missing;
+}
+
+abbrev pub filling-impl-ArrayVec-T-CAP-2-resize_with : (g : _) → asked_for.filling-impl-ArrayVec-T-CAP-2-resize_with-given g
+filling-impl-ArrayVec-T-CAP-2-resize_with g = record {
+  loop-missing = λ now.
+      now.missing ≤ now.missing-initial
+      × (length now.self.old.items + now.missing ≡ now.new_len)
+      × ((made : List g.T.Value) × (now.self.old.items ≡ now.args.self.old.items ++ made)
+          × ((later : List g.T.Value) → Makes g.F-FnMut.post now.make later
+              → Makes g.F-FnMut.post now.args.make (made ++ later)))
+      × (now.self.old.spare ≡ drop (now.missing-initial - now.missing) now.args.self.old.spare);
+  loop-missing-measure = λ now. now.missing;
+}
+
+abbrev pub filling-impl-ArrayVec-T-CAP-2-fill : (g : _) → asked_for.filling-impl-ArrayVec-T-CAP-2-fill-given g
+filling-impl-ArrayVec-T-CAP-2-fill g = record {
+  loop-left = λ now.
+      (length now.self.old.items + now.left ≡ room g.CAP)
+      × ((added : List g.T.Value) × (length added + now.left ≡ now.left-initial)
+        × Yields g.I-IntoIter-Iterator.next_gives now.items-initial added now.items
+        × (now.self.old.items ≡ now.args.self.old.items ++ added)
+        × (now.self.old.spare ≡ drop (length added) now.args.self.old.spare));
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub filling-impl-ArrayVec-T-CAP-2-push_all : (g : _) → asked_for.filling-impl-ArrayVec-T-CAP-2-push_all-given g
+filling-impl-ArrayVec-T-CAP-2-push_all g = record {
+  loop-items = λ now.
+      (added : List g.T.Value)
+      × Yields g.I-Iterator.next_gives now.args.items added now.items
+      × (now.self.old.items ≡ now.args.self.old.items ++ added);
+}
+
+abbrev pub growing-impl-TinyVec-T-CAP-push_all : (g : _) → asked_for.growing-impl-TinyVec-T-CAP-push_all-given g
+growing-impl-TinyVec-T-CAP-push_all g = record {
+  loop-items = λ now.
+      (added : List g.T.Value)
+      × Yields g.I-Iterator.next_gives now.args.items added now.items
+      × (elements now.self.old ≡ elements now.args.self.old ++ added);
+}
+
+abbrev pub slice_vec-impl-SliceVec-s-T-3-push_all : (g : _) → asked_for.slice_vec-impl-SliceVec-s-T-3-push_all-given g
+slice_vec-impl-SliceVec-s-T-3-push_all g = record {
+  loop-items = λ now.
+      (added : List g.T.Value)
+      × Yields g.I-Iterator.next_gives now.args.items added now.items
+      × (now.self.old.items ≡ now.args.self.old.items ++ added)
+      × (now.self.old.ends ≡ now.args.self.old.ends);
+}
